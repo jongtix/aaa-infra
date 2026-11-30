@@ -65,7 +65,7 @@ services:
 
   # --- Redis ---
   redis:
-    image: redis:8.10
+    image: redis:8.12
     container_name: aaa-redis
     restart: unless-stopped
     deploy:
