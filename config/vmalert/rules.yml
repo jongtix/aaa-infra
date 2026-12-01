@@ -990,8 +990,8 @@ groups:
           tier: PAGE
         annotations:
           summary: "안전 모드 진입 — WebSocket (계좌 {{ $labels.alias }})"
-          description: "WebSocket 연결 오류 반복으로 계좌 {{ $labels.alias }}의 재연결 차단 중. WS-RESILIENCE-001 TTL 백오프(1h→2h→4h)로 자동 복구 — 수동 삭제도 가능."
-          action: "collector 로그(진입 원인 예외) → 원인 해소 후 TTL 백오프 자동 복구 대기 또는 redis 키 safe_mode:collector:ws:{alias} 수동 삭제(TECHSPEC §1.3)"
+          description: "계좌 {{ $labels.alias }}의 WebSocket 재연결 또는 구독이 5회 연속 실패. 재연결 시도는 계속되며, 해당 계좌는 신규 구독 할당에서만 제외. 구독 성공 확인 시 즉시 해제, 아니면 TTL(1h→2h→4h) 만료로 해제."
+          action: "collector 로그에서 진입 원인 예외와 이후 '안전 모드 해제' 확인 → 해제됐으면 조치 불필요. 계속 실패하면 원인 해소, 필요 시 redis 키 safe_mode:collector:ws:{alias} 수동 삭제(TECHSPEC §1.3)"
 
   # ---------------------------------------------------------------------------
   # 그룹 11: 시장지표 소스 체인 Fallback 가시성 — SPEC-COLLECTOR-MARKETIND-002
