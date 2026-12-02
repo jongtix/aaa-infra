@@ -6,8 +6,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
-      time: "16:00"
+      day: "saturday"
+      time: "04:10"
       timezone: "Asia/Seoul"
     cooldown:
       default-days: 3
@@ -34,8 +34,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
-      time: "16:00"
+      day: "saturday"
+      time: "04:10"
       timezone: "Asia/Seoul"
     cooldown:
       default-days: 3
