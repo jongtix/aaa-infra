@@ -21,6 +21,28 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # [SPEC-INFRA-CICD-004 M3a] App 토큰 발급 검증 전용 스텝 — 병합에는 아직 쓰지 않는다.
+      # continue-on-error: 발급이 실패해도 job이 계속되어 아래 GITHUB_TOKEN 병합이 그대로 실행된다.
+      # 실제 Dependabot PR 실행에서 (a) Dependabot 시크릿 APP_PRIVATE_KEY와 (b) vars.APP_ID 해석,
+      # (c) 토큰 발급 성공을 관측한다. 토큰 값은 출력하지 않는다.
+      - name: Check App token issuance (verification only)
+        id: app-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Report App token issuance result
+        if: always()
+        env:
+          ISSUE_OUTCOME: ${{ steps.app-token.outcome }}
+          APP_ID_RESOLVED: ${{ vars.APP_ID != '' }}
+          KEY_PRESENT: ${{ secrets.APP_PRIVATE_KEY != '' }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "app-token issuance: outcome=${ISSUE_OUTCOME} app_id_resolved=${APP_ID_RESOLVED} private_key_present=${KEY_PRESENT} actor=${ACTOR}"
+
       # required_status_checks(SPEC-INFRA-CICD-002 M3)가 라이브인 뒤에만 활성화
       # (D-7) — check 없이 auto-merge가 검증 없이 통과하는 것을 방지한다.
       - name: Enable auto-merge for non-major updates
