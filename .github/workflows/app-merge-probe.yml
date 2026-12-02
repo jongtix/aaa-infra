@@ -1,0 +1,61 @@
+name: App Merge Probe (temporary)
+
+# [임시 파일 — SPEC-INFRA-CICD-004 M3b 종료 시 삭제된다]
+# 수동 실행 전용. 시험 PR 1건에 대해 App 토큰으로 `gh pr merge --auto --rebase`를 한 번 실행하고,
+# 명령 전후의 status-check 상태·시각을 기록한다. 반복·대기·폴링은 하지 않는다.
+# 토큰 값은 출력하지 않는다.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "시험 PR 번호"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Probe auto-merge behavior
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          kst() { TZ=Asia/Seoul date '+%F %T %Z'; }
+          utc() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+          # 같은 head SHA의 status-check 체크 런 중 id가 가장 큰 것(없으면 none)
+          sc() {
+            gh api "repos/${REPO}/commits/$1/check-runs?per_page=100" \
+              --jq '[.check_runs[] | select(.name == "status-check")]
+                    | if length == 0 then "none"
+                      else (max_by(.id) | "id=\(.id) status=\(.status) conclusion=\(.conclusion) completed_at=\(.completed_at)")
+                      end'
+          }
+
+          HEAD_SHA="$(gh pr view "$PR" --repo "$REPO" --json headRefOid -q .headRefOid)"
+          echo "pr=${PR} head=${HEAD_SHA}"
+          echo "[before] kst=$(kst) utc=$(utc)"
+          echo "[before] status-check: $(sc "$HEAD_SHA")"
+          echo "[before] mergeStateStatus: $(gh pr view "$PR" --repo "$REPO" --json mergeStateStatus -q .mergeStateStatus)"
+
+          echo "[merge] start utc=$(utc)"
+          set +e
+          gh pr merge "$PR" --repo "$REPO" --auto --rebase 2>&1
+          MERGE_EXIT=$?
+          set -e
+          echo "[merge] end utc=$(utc) exit=${MERGE_EXIT}"
+
+          echo "[after] status-check: $(sc "$HEAD_SHA")"
+          gh pr view "$PR" --repo "$REPO" --json state,mergedAt,mergeCommit,autoMergeRequest,mergeStateStatus
