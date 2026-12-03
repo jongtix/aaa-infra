@@ -48,8 +48,8 @@ tests:
               tier: TICKET
             exp_annotations:
               summary: "국장 휴장일 캘린더 갱신 중단 — 26시간 초과"
-              description: "KIS 국장 휴장일 캘린더(매일 08:10 KST 갱신)가 26시간 이상 미갱신 — 직전 캘린더로 동작 중. 방치 시 휴장일을 개장일로 오판해 장중 알림(틱 침묵 등)이 휴장일에 오발 가능."
-              action: "collector 로그(08:10 \"시장 세션 게이트 갱신 실패\" 경고) → KIS CTCA0903R 호출 실패 원인(키·네트워크) 확인"
+              description: "국장 휴장일 캘린더(게이트가 매일 08:20 KST와 부팅 시 market_calendar DB에서 읽어 반영)가 26시간 이상 미갱신 — 직전 캘린더로 동작 중. 방치 시 휴장일을 개장일로 오판해 장중 알림(틱 침묵 등)이 휴장일에 오발 가능. KIS 캘린더 조회(08:15) 실패는 이 알림으로 잡히지 않는다."
+              action: "collector 로그(08:20/부팅 \"시장 세션 게이트 갱신 실패\" 경고, exceptionType) → market_calendar DB 조회 실패 원인 확인"
 
   # T9. [핵심] gate=0(boot-unset) + 26h 초과 경과 → (time-0)>26h 이지만 `>0` 가드로 GateStale 미발화.
   #     boot-unset 은 GateUnset 룰(26h)이 전담 — GateStale 오발 방지(분리 설계 입증).
@@ -83,8 +83,8 @@ tests:
               tier: TICKET
             exp_annotations:
               summary: "국장 휴장일 캘린더 미설정 고착 — 부팅 후 26시간"
-              description: "부팅 직후 갱신과 다음 08:10 정기 갱신이 모두 실패 — 캘린더 없이 요일·시각만으로 장중 판정 중."
-              action: "collector 로그(부팅/08:10 갱신 실패 경고) → KIS CTCA0903R 호출 실패 원인 확인"
+              description: "부팅 직후 갱신과 다음 08:20 정기 갱신이 모두 실패 — 캘린더 없이 요일·시각만으로 장중 판정 중."
+              action: "collector 로그(부팅/08:20 \"시장 세션 게이트 갱신 실패\" 경고, exceptionType) → market_calendar DB 조회 실패 원인 확인"
 
   # T11. gate=1000(set) → 미발화(부팅 직후/정상 게이트는 오발하지 않음).
   - interval: 10m
