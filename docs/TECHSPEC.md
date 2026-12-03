@@ -377,10 +377,10 @@
 
 **관심 종목 동기화**:
 
-| 회차 | 시각 (KST) | 목적 |
-|------|-----------|------|
-| 1회 | 07:30 | 한국 프리마켓(08:30) 대비 |
-| 2회 | 15:45 | 일과 중 변경분 반영, 미국 프리마켓(17:00/서머타임 16:00) 대비 |
+| 대상 | 시각 | 시간대 | 내용 |
+|------|------|--------|------|
+| KRX | 매일 08:25 | KST (`Asia/Seoul`) | 전체 관심종목 동기화 후 국내 등급 분류. 토큰 강제 발급(08:10)·캘린더 갱신(08:15)·게이트 갱신(08:20) 이후 |
+| 미국 | 매일 08:50 | ET (`America/New_York`) | 전체 관심종목 동기화 후 해외 등급 분류 |
 
 - 동기화 방식: KIS API → DB
 - 동기화 실패 시: 직전 DB 목록 유지 + Micrometer counter 계측 → vmalert 경보 (Phase 2 SPEC에서 룰 정의)
@@ -497,10 +497,10 @@ KIS API는 Access Token과 Approval Key 두 가지 토큰을 관리한다. 계�
 
 | 토큰 | 사용처 | 발급 주기 | 설명 |
 |------|--------|----------|------|
-| Access Token | REST API 호출 | Lazy (최초 사용 시점) | 단일 계좌(isa) REST 호출용. 필요할 때만 발급 |
-| Approval Key | WebSocket 세션 | 매일 08:30 KST | 5개 계좌 모두 필요 (5개 WebSocket 세션 운영) |
+| Access Token | REST API 호출 | 매일 08:10 KST 강제 발급 + 지연 발급 | 전 계좌(앱키 5개) REST 호출용. 배치 세션이 키를 나눠 쓴다 |
+| Approval Key | WebSocket 세션 | 평일 08:10 KST | 5개 계좌 모두 필요 (5개 WebSocket 세션 운영) |
 
-**설계 배경**: REST API는 isa 1계좌만 소비하므로, 5계좌 Access Token 일괄 발급은 불필요한 API 호출. Approval Key는 5개 WebSocket 세션을 유지하기 위해 매일 08:30 일괄 갱신 필요.
+**설계 배경**: REST 배치는 5개 앱키를 나눠 쓰므로 모든 계좌에 Access Token이 필요하다. 08:10 강제 발급은 장 시작 전 모든 계좌에 KIS 발급 API를 호출해 토큰을 확보하고, 그 밖의 시각에는 캐시가 빈 계좌만 지연 발급한다. 주말에는 Access Token만 발급하고 Approval Key는 평일에만 발급한다. KIS는 6시간 안에 재호출하면 직전 토큰을 돌려준다고 문서화되어 있어(실측 없음), 강제 발급이 보장하는 것은 "호출"이지 새 토큰 수령이 아니다 ([SPEC-COLLECTOR-TOKEN-002](../../.moai/specs/SPEC-COLLECTOR-TOKEN-002/spec.md)).
 
 **시크릿 보호**
 
@@ -529,26 +529,36 @@ KIS API는 Access Token과 Approval Key 두 가지 토큰을 관리한다. 계�
 | 유효 기간 | 24시간 (KIS API 기준) | 24시간 (KIS API 기준) |
 | 발급 API | `POST /oauth2/tokenP` | `POST /oauth2/Approval` |
 | 발급 기준 | appkey + secret | appkey + secret |
-| 발급 전략 | Lazy (호출 시) | 매일 08:30 일괄 |
-| 계좌 수 | 1개 (isa만) | 5개 (앱키 5개 독립 관리) |
+| 발급 전략 | 매일 08:10 강제 발급(평일·주말) + 캐시가 빌 때 지연 발급 | 평일 08:10 일괄 |
+| 계좌 수 | 5개 (앱키 5개 독립 관리) | 5개 (앱키 5개 독립 관리) |
 
 **갱신 전략**
 
 | 토큰 | 경로 | 동작 |
 |------|------|------|
-| Access Token | 정상 (Lazy) | `getValidToken(alias)` 최초 호출 시 발급 (캐시 미스) |
-| Access Token | 방어 (401) | API 호출 시 401 응답 수신 → 즉시 재발급 후 원래 요청 재시도 |
-| Approval Key | 정상 (스케줄) | 매일 08:30 `@Scheduled` cron으로 5개 계좌 일괄 발급 |
+| Access Token | 강제 발급 (스케줄) | 매일 08:10 `@Scheduled` cron(평일·주말)으로 5개 계좌 병렬 발급. 캐시 유무와 무관하게 KIS를 호출하고 응답 토큰으로 캐시를 덮어쓴다. 직전 캐시와의 비교 결과(없음/같음/다름)를 로그로 남기며, 같은 토큰을 받아도 성공이다 |
+| Access Token | 지연 발급 | `getValidToken(alias)` 호출 시 캐시가 비어 있으면 계좌 잠금 아래에서 재확인 후 발급. 캐시가 있으면 KIS를 호출하지 않는다 |
+| Approval Key | 정상 (스케줄) | 평일 08:10 `@Scheduled` cron으로 5개 계좌 일괄 발급 (주말 미발급) |
 | Approval Key | 방어 (핸드셰이크) | WebSocket 접속 승인 요청 자체가 거부(HTTP 401 상당) 시 즉시 재발급 후 재연결 |
 | Approval Key | 방어 (SUBSCRIBE) | 핸드셰이크는 성공했으나 이후 SUBSCRIBE 응답 msg1에 `invalid approval` 수신 시, 문자열 접두사 분류로 탐지 → 캐시 무효화 → 재발급 → 기존 세션에 신규 키 주입(재연결 없이). Single-flight 가드 + 계좌(alias)별 최소 60초 재발급 간격 ([SPEC-COLLECTOR-WS-RESILIENCE-002](../../.moai/specs/SPEC-COLLECTOR-WS-RESILIENCE-002/spec.md)) |
-| 모두 | 갱신 실패 | 최대 3회 재시도 (exponential backoff). 3회 실패 시 해당 계좌 안전 모드 진입 + Micrometer counter 계측 (CollectorSafeMode vmalert 룰) |
+| Access Token | 지연 발급 실패 | 최대 3회 재시도 (exponential backoff). 3회 모두 실패하면 해당 계좌 안전 모드 진입 |
+| Access Token | 강제 발급 실패 (정책 B) | 최대 3회 재시도 후, 실패 확정 시점(잠금 안)에 해당 계좌 캐시에 토큰이 있으면 그 토큰을 유지하고 안전 모드에 진입하지 않는다. 캐시가 없으면 안전 모드 진입. 응답 검증 실패·잠금 타임아웃·인터럽트는 재시도 소진이 아니므로 안전 모드에 진입하지 않는다. 다른 계좌의 발급은 계속된다 |
+| Approval Key | 일괄 발급 실패 | 재시도 없이 계좌별 경고 로그 후 다른 계좌 진행. 이후 위 WebSocket 방어 경로가 재발급한다 |
+
+안전 모드 상태는 계좌별 게이지 `aaa_collector_safe_mode_active`로 계측한다 (CollectorSafeMode vmalert 룰).
+
+**정책 B의 수용된 한계** (SPEC-COLLECTOR-TOKEN-002 §2.4)
+
+- 정상 상태의 계좌는 08:10에 캐시가 이미 비어 있으므로(캐시 수명이 만료−5분), 강제 발급이 실패하면 기존과 똑같이 안전 모드로 들어간다. 정책 B가 캐시를 지켜 주는 것은 08:10에 캐시가 남아 있는 계좌뿐이다.
+- 강제 발급이 실패하고 유효한 캐시도 없는 계좌는 안전 모드 TTL(1시간, 재진입 시 2시간·4시간) 동안 새로 열리는 KIS 배치 세션에서 빠지고, 남은 계좌가 그 세션을 처리한다.
+- 5개 계좌가 모두 실패하는 상황은 다루지 않는다. 재시도용 별도 cron은 두지 않으며, TTL이 지나면 다음 세션에서 지연 발급이 다시 시도된다.
 
 **동시성 제어**
 
 | 항목 | 내용 |
 |------|------|
 | 제어 단위 | 계좌 단위 JVM 락 |
-| 적용 경로 | 방어(401) Access Token 재발급 — 동일 계좌에 대한 중복 재발급 방지 |
+| 적용 경로 | Access Token 강제 발급과 지연 발급이 같은 계좌 잠금을 공유 — 동일 계좌 중복 발급 방지 (잠금 획득 타임아웃 60초) |
 | 구현 방식 | JVM ReentrantLock (단일 인스턴스 배포 전제) |
 | 전환 조건 | 다중 인스턴스 배포 결정 시 Redis 분산 락(SET NX + TTL)으로 교체 |
 
@@ -559,7 +569,7 @@ KIS API는 Access Token과 Approval Key 두 가지 토큰을 관리한다. 계�
 - Redis: `cache:kis:token:{계좌별칭}` (TTL = 토큰 만료 시각 기반)
 - 계좌별칭: 계좌번호 대신 별칭 사용 (예: `isa`, `gold`, `pension`, `stock`, `dc`). 별칭 ↔ 계좌번호 매핑은 환경 변수(`.env`)에서만 관리
 - 토큰 갱신 성공 시 Redis TTL 갱신
-- **TTL 계산 규칙**: `TTL = (토큰 만료 시각 - 현재 시각) - 10분(안전 여유)`. TTL이 0 이하인 경우 기본값 1시간 적용 (방어 로직)
+- **TTL 계산 규칙**: `TTL = (토큰 만료 시각 - 현재 시각) - 5분(안전 여유)`. TTL이 0 이하인 경우 기본값 1시간 적용 (방어 로직)
 
 ### 3.9 과거 데이터 백필 전략
 
