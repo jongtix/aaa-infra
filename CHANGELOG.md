@@ -6,6 +6,9 @@
 
 ### Fixed
 
+- cadvisor 이미지를 `gcr.io/cadvisor/cadvisor:v0.55.1` → `ghcr.io/google/cadvisor:v0.61.1`로 전환 (`docker-compose.yml`)
+  - 배경 — 상류가 v0.56.0부터 ghcr.io에만 게시해 gcr.io 경로는 v0.55.1에서 멈췄고, dependabot이 새 버전을 찾지 못한 채 주간 CVE 스캔에 CRITICAL 4·HIGH 91이 보고됐다(2026-12-08). v0.61.1은 같은 조건에서 CRITICAL 0·HIGH 17
+  - 검증 — NAS에서 별도 이름의 프로브 컨테이너(동일 마운트·보안 옵션)로 aaa-* 13개 컨테이너 식별·healthcheck 정상 확인. 메모리 추이는 수 분 관찰뿐이라 미확인(v0.57.0·v0.60.0에서 cgroup v2 지표가 추가되어 지표 수 약 12% 증가)
 - VictoriaMetrics·vmalert v1.147.0 → v1.158.0 상향 + vmalert unittest 기준 시각 정합 (`docker-compose.yml`, `config/vmalert/rules_test_*.yaml`, `.github/dependabot.yml`, 관련: aaa-infra#139)
   - #139 원인 정정 — v1.148.0부터의 unittest 실패는 "time()이 호스트 벽시계로 바뀐 회귀"가 아니라 vmalert-tool unittest 기본 시작 시각이 1970-01-01에서 2000-01-01로 바뀐 의도된 변경이다(v1.148.0 Update Note 1, 업스트림 #11219/#11437). 기존 테스트는 `time() == eval_time`(기준 0)을 전제로 작성되어 있었다
   - 테스트 이관 — v1.158.0에서 추가된 테스트 그룹별 `start_timestamp`(업스트림 #11807)를 `86400`(1970-01-02, VM 스토리지가 1970-01-01을 예약하므로 허용 최솟값)으로 지정해 `time() = 86400 + eval_time`으로 고정. time()을 쓰는 룰을 검증하는 그룹에만 적용하고, 절대 시각인 시리즈(last_load·expected_run·gate last_update·tick last_seen·backup last_success·analyzer last_cycle)만 86400만큼 밀었다. 기간·개수 값(run_margin 등)과 boot-unset 센티널 0은 그대로 둔다. 룰(`rules.yml`)과 기대값은 변경 없음

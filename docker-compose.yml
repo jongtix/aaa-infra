@@ -558,9 +558,13 @@ services:
   # --- cAdvisor: 컨테이너별 메모리·CPU 시계열 수집 (#119 §3 용량계획 검증) ---
   cadvisor:
     # [HARD] latest 금지(mysql 8.4·redis 8.8·VM/vmalert 선례) — 명시 태그로 고정한다. 최초 v0.52.1로 고정했고
-    #   이후 dependabot이 같은 gcr.io 경로에서 v0.55.1로 범프했다(cb684c8). 최초 작성 당시의 "v0.53.0부터
-    #   ghcr.io/google/cadvisor로 이전되어 gcr.io에는 신규 태그가 없다"는 판단은 이 범프와 맞지 않으며 재검증하지 않았다.
-    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    #   이후 dependabot이 같은 gcr.io 경로에서 v0.55.1로 범프했다(cb684c8).
+    # [레지스트리 이전, 2026-12-08 실측] gcr.io/cadvisor/cadvisor는 v0.55.1(2025-12-25 업로드)이 마지막 태그다.
+    #   v0.56.0부터는 ghcr.io/google/cadvisor에만 게시되어 dependabot이 gcr.io 경로에서 새 버전을 찾지 못했고,
+    #   그 사이 v0.55.1에 CRITICAL 4·HIGH 91이 쌓였다(v0.61.1은 CRITICAL 0·HIGH 17, Trivy 0.70.0 동일 옵션).
+    #   NAS 프로브(동일 마운트·보안 옵션, 별도 이름)로 v0.61.1이 aaa-* 13개 컨테이너를 v0.55.1과 동일하게
+    #   식별함을 확인한 뒤 전환했다. v0.56.0부터 Docker 25.0 미만은 미지원(NAS는 29.6.2).
+    image: ghcr.io/google/cadvisor:v0.61.1
     container_name: aaa-cadvisor
     restart: unless-stopped
     deploy:
