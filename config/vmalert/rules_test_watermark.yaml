@@ -11,7 +11,9 @@
 # [장주기 분리] 신선도 즉시형(W2)·lag 허용형(W3)·백필 정체(BF-2~4)는 for: 4h~28h 지속시간
 #   시뮬레이션이 필요해(음수 anchor 압축 불가 — expr에 time()이 없고 게이지 차+for 구조)
 #   10m 그리드 전용 샤드 rules_test_watermark_slow.yaml로 이동(2026-07-13).
-# [시간 모델] unittest의 time()은 eval_time(초, 0=epoch 기준)과 동일.
+# [시간 모델] 이 파일이 검증하는 룰은 time()을 쓰지 않아 unittest 기준 시각과 무관하다
+#   (vmalert-tool v1.148.0+ 기본 시작 시각은 2000-01-01 — time()을 쓰는 샤드는 각 그룹에
+#   `start_timestamp: 86400`을 지정한다. rules_test_core.yaml 등 참조).
 #   `+0xN` = 동일값 N+1개(30s 간격). 시리즈 길이는 eval_time 이상이어야 한다.
 # [REQ-WM-025] 모든 alert에 tier(PAGE|TICKET) 라벨이 부여되므로 exp_labels에 tier를 명시한다
 #   (누락 시 vmalert-tool이 라벨 불일치로 FAILED 처리).

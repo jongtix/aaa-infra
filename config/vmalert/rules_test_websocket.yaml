@@ -4,12 +4,15 @@
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
 #   또는: vmalert-tool unittest --files='/rules/rules_test_*.yaml'  (순차, CWD=config/vmalert 마운트)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.145.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_websocket.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
-# [시간 모델] unittest의 time()은 eval_time(초, 0=epoch 기준)과 동일.
-#   "X시간 경과"는 last_update 계열을 0으로 두고 eval_time 을 X시간보다 크게 잡아 재현한다.
+# [시간 모델 — 기준 시각 86400] vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+#   2000-01-01로 바뀌었다(업스트림 Update Note 1, #11219/#11437). time()을 쓰는 틱 침묵(W6)
+#   그룹에는 `start_timestamp: 86400`(1970-01-02, 허용 최소값, v1.158.0 #11807)을 지정해
+#   time() = 86400 + eval_time으로 고정하고, 절대 시각인 tick_last_seen은 86400만큼 밀어 적는다.
+#   구독·세션 룰(time() 미사용) 그룹은 기준 시각과 무관해 그대로 둔다.
 #   `+0xN` = 동일값 N+1개(30s 간격). 시리즈 길이는 eval_time 이상이어야 한다.
 # [REQ-WM-025] 모든 alert에 tier(PAGE|TICKET) 라벨이 부여되므로 exp_labels에 tier를 명시한다
 #   (누락 시 vmalert-tool이 라벨 불일치로 FAILED 처리).
@@ -259,6 +262,7 @@ tests:
   # TI-WM-TICK-001. [발화, PAGE] 국내 장중 구독>0인데 tick_last_seen_seconds{market="domestic"} 시계열 자체가
   #      부재(absent) → CollectorTickSilentDomestic 즉시 발화(absent-aware).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_market_open'
         values: '1+0x5'
@@ -280,6 +284,7 @@ tests:
 
   # TI-WM-TICK-002. [무발화] 국내 휴장(market_open==0) → 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_market_open'
         values: '0+0x5'
@@ -292,15 +297,16 @@ tests:
         exp_alerts: []
 
   # TI-WM-TICK-003. [무발화] 국내 틱이 지속 수신 중(last_seen이 time()과 함께 전진) → 미발화.
-  # last_seen 값이 30초 간격으로 함께 전진 → time()-max(last_seen) 항상 작게 유지(diff<300).
+  # last_seen 값(86400부터)이 30초 간격으로 time()과 함께 전진 → time()-max(last_seen) 항상 작게 유지(diff<300).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_market_open'
         values: '1+0x21'
       - series: 'aaa_collector_tick_active_subscriptions'
         values: '5+0x21'
       - series: 'aaa_collector_tick_last_seen_seconds{symbol="005930",market="domestic"}'
-        values: '0+30x21'
+        values: '86400+30x21'
     alert_rule_test:
       - eval_time: 10m
         groupname: collector-tick-silence
@@ -310,6 +316,7 @@ tests:
   # TI-WM-TICK-004. [발화, PAGE] US 세션 중(holiday_count>=20 가드 통과)인데 해외 틱 시계열 부재(absent)
   #      → CollectorTickSilentOverseas 즉시 발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_us_market_open'
         values: '1+0x5'
@@ -333,6 +340,7 @@ tests:
 
   # TI-WM-TICK-005. [무발화] holiday_count<20(게이트 init 미완료, fail-open 가드) → 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_us_market_open'
         values: '1+0x5'
@@ -348,6 +356,7 @@ tests:
 
   # TI-WM-TICK-006. [무발화] US 장외(us_market_open==0) → 미발화(반일 조기폐장 REQ-WM-030 보정 시나리오 포함).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_us_market_open'
         values: '0+0x5'

@@ -3,7 +3,7 @@
 # SPEC-OBSV-WATERMARK-001 REQ-WM-017/020 / SPEC-OBSV-WATERMARK-002 REQ-WM2-009/010/012
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.145.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_watermark_slow.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
@@ -15,6 +15,12 @@
 #   evaluation_interval은 파일 전역이며 per-test interval과 일치해야 한다(불일치 시 staleness
 #   lookback으로 시계열이 끊겨 for: 추적이 깨짐 — 실측 확인). 경계(for 미충족) 케이스의
 #   eval_time은 10m 그리드에 정렬해 for보다 한 스텝 이상 앞에 둔다(예: 4h → 3h50m).
+# [시간 모델 — 예외: B-3 usdkrw(FR-004b~d)] W2 그룹 중 CollectorWatermarkFreshnessStaleUsdKrw만
+#   `time() - last_load > 76h`로 time()을 쓴다. vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+#   2000-01-01로 바뀌어(업스트림 Update Note 1, #11219/#11437) 이 세 그룹에만
+#   `start_timestamp: 86400`(1970-01-02, 허용 최소값, v1.158.0 #11807)을 지정해
+#   time() = 86400 + eval_time으로 고정하고, 절대 시각인 last_load는 86400만큼 밀어 적는다
+#   (값 = 86400 - 경과초). 나머지 그룹은 time() 미사용이라 기준 시각과 무관해 그대로 둔다.
 # [REQ-WM-025] 모든 alert에 tier(PAGE|TICKET) 라벨이 부여되므로 exp_labels에 tier를 명시한다.
 # =============================================================================
 
@@ -109,9 +115,10 @@ tests:
   #   최대 공백+마진)로 재배선. 회귀 방지 핵심 케이스는 FR-004c(주말 정상 공백 미발화).
   # TI-WM-FR-004b. [무발화, 정상 야간] 당일 배치 완료 9h30m 후(구 룰이라면 발화했을 저녁 시간대) → 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="market-usdkrw"}'
-        values: '-34200+0x25'
+        values: '52200+0x25'
     alert_rule_test:
       - eval_time: 10m
         groupname: collector-watermark-freshness-immediate
@@ -120,9 +127,10 @@ tests:
 
   # TI-WM-FR-004c. [무발화, 주말 최대 정상 공백] 토 10:30 실행 후 71h 경과(화 09:29, 다음 실행 직전) → 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="market-usdkrw"}'
-        values: '-255600+0x25'
+        values: '-169200+0x25'
     alert_rule_test:
       - eval_time: 10m
         groupname: collector-watermark-freshness-immediate
@@ -131,9 +139,10 @@ tests:
 
   # TI-WM-FR-004d. [발화, TICKET] 76h(정상 최대 공백 72h+마진) 초과 미실행 → for:5m 후 발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="market-usdkrw"}'
-        values: '-277200+0x25'
+        values: '-190800+0x25'
     alert_rule_test:
       - eval_time: 10m
         groupname: collector-watermark-freshness-immediate

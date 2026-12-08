@@ -3,7 +3,7 @@
 # SPEC-COLLECTOR-OBSV-001 TI-004d / SPEC-COLLECTOR-EXPECTED-RUN-001 REQ-XR-025
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.145.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_core_slow.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
@@ -16,6 +16,12 @@
 #   evaluation_interval은 파일 전역이며 per-test interval과 일치해야 한다(30s 평가 그리드에
 #   10m 간격 샘플을 주면 staleness lookback으로 시계열이 끊겨 for: 추적이 깨짐 — 실측 확인).
 #   30s 그리드가 필요한 세밀 케이스(CollectorDown for:90s 등)는 rules_test_core.yaml에 유지.
+# [시간 모델 — 기준 시각 86400] vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+#   2000-01-01로 바뀌었다(업스트림 Update Note 1, #11219/#11437). time()을 쓰는 GateStale
+#   그룹(T8/T9)에는 `start_timestamp: 86400`(1970-01-02, 허용 최소값, v1.158.0 #11807)을 지정해
+#   time() = 86400 + eval_time으로 고정하고, 절대 시각인 게이트 값은 86400만큼 밀어 적는다
+#   (T8: 87400 = t=0보다 1000초 뒤). 값 0은 boot-unset 센티널이라 밀지 않는다(T9).
+#   GateUnset·PairMissing(== 0 / for: 26h, time() 미사용) 그룹은 기준 시각과 무관해 그대로 둔다.
 # [REQ-WM-025] 모든 alert에 tier(PAGE|TICKET) 라벨이 부여되므로 exp_labels에 tier를 명시한다.
 # =============================================================================
 
@@ -28,15 +34,16 @@ tests:
   # ===========================================================================
   # 룰 4: CollectorGateStale — 26h 초과 미갱신(boot-unset 제외)
   # ===========================================================================
-  # gate=1000(>0 가드 통과) → 조건 참 시점 t>26h+1000s. for:5m은 10m 그리드에서
+  # gate=87400(=86400+1000, >0 가드 통과) → 조건 참 시점 t>26h+1000s. for:5m은 10m 그리드에서
   # 다음 평가 시점에 자동 충족. eval_time=26h40m(그리드 정렬)로 여유 확보.
   # 시리즈 길이: 26h40m=1600m → N=160, 여유 포함 `+0x165`.
 
-  # T8. gate=1000(>0) + 26h 초과 경과 → 발화.
+  # T8. gate=87400(>0, t=0보다 1000초 뒤 갱신) + 26h 초과 경과 → 발화.
   - interval: 10m
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_market_gate_last_update_seconds'
-        values: '1000+0x165'
+        values: '87400+0x165'
     alert_rule_test:
       - eval_time: 26h40m
         groupname: collector-gate-health
@@ -51,9 +58,10 @@ tests:
               description: "국장 휴장일 캘린더(게이트가 매일 08:20 KST와 부팅 시 market_calendar DB에서 읽어 반영)가 26시간 이상 미갱신 — 직전 캘린더로 동작 중. 방치 시 휴장일을 개장일로 오판해 장중 알림(틱 침묵 등)이 휴장일에 오발 가능. KIS 캘린더 조회(08:15) 실패는 이 알림으로 잡히지 않는다."
               action: "collector 로그(08:20/부팅 \"시장 세션 게이트 갱신 실패\" 경고, exceptionType) → market_calendar DB 조회 실패 원인 확인"
 
-  # T9. [핵심] gate=0(boot-unset) + 26h 초과 경과 → (time-0)>26h 이지만 `>0` 가드로 GateStale 미발화.
+  # T9. [핵심] gate=0(boot-unset 센티널, 밀지 않음) + 26h 초과 경과 → (time-0)>26h 이지만 `>0` 가드로 GateStale 미발화.
   #     boot-unset 은 GateUnset 룰(26h)이 전담 — GateStale 오발 방지(분리 설계 입증).
   - interval: 10m
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_market_gate_last_update_seconds'
         values: '0+0x165'
