@@ -106,18 +106,22 @@ tests:
         alertname: CollectorBatchStale
         exp_alerts: []
 
-  # T26a. [경계 미발화] anchor=86400-(8d-5m)=-604500 → t=0 staleness=690900s < 8d.
-  # eval_time=4m 시점엔 임계(8d) 자체를 아직 못 넘어 미발화 — 음수 anchor 모델이
-  # 임계 경계를 실제로 구분하는지 확인(시간 모델 전환 시 자기 검증 케이스).
+  # T26a. [경계 미발화] anchor=86400-8d+10m=-604200 → staleness = 690600+t(s).
+  # eval_time=10m(for: 5m 충족 가능 시점)까지 staleness ≤ 691200s(=8d, t=10m에서 정확히 8d)라
+  # `> 8d` 조건이 한 번도 참이 되지 않아 미발화 — 음수 anchor 모델이 임계 경계를 실제로
+  # 구분하는지 확인(시간 모델 전환 시 자기 검증 케이스).
+  # [판별력] eval_time을 for: 5m 이상으로 둬야 의미가 있다. for 미만(구 4m)이면 임계 초과
+  #   입력이어도 pending에 머물러 무조건 통과한다. anchor를 임계 반대편(≤ -604530, t≤5m에
+  #   8d 초과)으로 옮기면 10m 시점에 발화해 이 케이스가 실패한다(변이 실측 확인).
   - interval: 30s
     start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-financial-ratio"}'
-        values: '-604500+0x30'
+        values: '-604200+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
-      - eval_time: 4m
+      - eval_time: 10m
         groupname: collector-collection-gap-weekly
         alertname: CollectorBatchStale
         exp_alerts: []
