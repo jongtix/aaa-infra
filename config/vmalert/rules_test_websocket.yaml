@@ -403,4 +403,38 @@ tests:
               description: "국장 장중 구독 유지 상태에 국내 틱 데이터 5분 이상 전 종목 무수신(REQ-WM-021, absent-aware)."
               action: "collector 로그(WebSocket 수신) → redis XINFO STREAM stream:tick:domestic 최종 발행 시각 확인"
 
+  # TI-WM-TICK-008. [해외 — 시계열 존재 + last_seen 정지, 경계 미발화/발화 쌍, PAGE] TICK-007의 해외 대칭.
+  #      게이트는 us_market_open==1 AND holiday_count>=20 AND 구독>0(국내와 다름).
+  #      t=0~2m: last_seen 전진(86400→86520), t=2m30s~: 86520에서 정지. 침묵 경과 = t - 120.
+  #      - eval 7m(420s): 경과 300s — `> 300` 미충족 → 미발화(경계, for: 0m).
+  #      - eval 7m30s(450s): 경과 330s > 300 → 발화.
+  - interval: 30s
+    start_timestamp: 86400
+    input_series:
+      - series: 'aaa_collector_us_market_open'
+        values: '1+0x25'
+      - series: 'aaa_collector_us_market_gate_holiday_count'
+        values: '25+0x25'
+      - series: 'aaa_collector_tick_active_subscriptions'
+        values: '5+0x25'
+      - series: 'aaa_collector_tick_last_seen_seconds{symbol="AAPL",market="overseas"}'
+        values: '86400+30x4 86520+0x20'
+    alert_rule_test:
+      - eval_time: 7m
+        groupname: collector-tick-silence
+        alertname: CollectorTickSilentOverseas
+        exp_alerts: []
+      - eval_time: 7m30s
+        groupname: collector-tick-silence
+        alertname: CollectorTickSilentOverseas
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: collector
+              tier: PAGE
+            exp_annotations:
+              summary: "미국 틱 수신 중단"
+              description: "미장 장중 구독 유지 상태에 해외 틱 데이터 5분 이상 전 종목 무수신(REQ-WM-028, 결정 4)."
+              action: "collector 로그(WebSocket 수신) → redis XINFO STREAM stream:tick:overseas 최종 발행 시각 확인"
+
   # ===========================================================================
