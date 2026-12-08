@@ -370,4 +370,37 @@ tests:
         alertname: CollectorTickSilentOverseas
         exp_alerts: []
 
+  # TI-WM-TICK-007. [시계열 존재 + last_seen 정지 — 경계 미발화/발화 쌍, PAGE]
+  #      absent 경로가 아닌 `time() - max(last_seen) > 300` 경로를 검증한다.
+  #      t=0~2m: last_seen이 time()과 함께 전진(86400→86520), t=2m30s~: 86520에서 정지(틱 침묵).
+  #      침묵 경과 = (86400+t) - 86520 = t - 120.
+  #      - eval 7m(420s): 경과 300s — `> 300` 미충족 → 미발화(경계, for: 0m이라 즉시 판정).
+  #      - eval 7m30s(450s): 경과 330s > 300 → 발화.
+  - interval: 30s
+    start_timestamp: 86400
+    input_series:
+      - series: 'aaa_collector_market_open'
+        values: '1+0x25'
+      - series: 'aaa_collector_tick_active_subscriptions'
+        values: '5+0x25'
+      - series: 'aaa_collector_tick_last_seen_seconds{symbol="005930",market="domestic"}'
+        values: '86400+30x4 86520+0x20'
+    alert_rule_test:
+      - eval_time: 7m
+        groupname: collector-tick-silence
+        alertname: CollectorTickSilentDomestic
+        exp_alerts: []
+      - eval_time: 7m30s
+        groupname: collector-tick-silence
+        alertname: CollectorTickSilentDomestic
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: collector
+              tier: PAGE
+            exp_annotations:
+              summary: "국내 틱 수신 중단"
+              description: "국장 장중 구독 유지 상태에 국내 틱 데이터 5분 이상 전 종목 무수신(REQ-WM-021, absent-aware)."
+              action: "collector 로그(WebSocket 수신) → redis XINFO STREAM stream:tick:domestic 최종 발행 시각 확인"
+
   # ===========================================================================
