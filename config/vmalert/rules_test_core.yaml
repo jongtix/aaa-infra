@@ -11,13 +11,18 @@
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
 #   또는: vmalert-tool unittest --files='/rules/rules_test_*.yaml'  (순차, CWD=config/vmalert 마운트)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.145.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_core.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
-# [시간 모델 — 음수 anchor] unittest의 time()은 eval_time(초, 0=epoch 기준)과 동일.
+# [시간 모델 — 기준 시각 86400 + anchor] vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+#   2000-01-01로 바뀌었다(업스트림 Update Note 1, #11219/#11437). time()을 쓰는 룰을 검증하는
+#   테스트 그룹에는 `start_timestamp: 86400`(1970-01-02, 허용 최소값, v1.158.0 #11807)을 지정해
+#   time() = 86400 + eval_time으로 고정하고, 절대 시각인 시리즈(last_load·expected_run 등)는
+#   기준 시각 86400만큼 밀어 적는다(값 = 86400 - 경과초). 기간 값(run_margin 등)은 밀지 않는다.
 #   `time() - x > 임계` 형태의 신선도 룰은 eval_time을 임계까지 감는 대신 anchor를
-#   -(임계+마진)으로 두고 for: 충족분(10m)만 시뮬레이션한다(스텝 20개).
+#   86400-(임계+마진)으로 두고 for: 충족분(10m)만 시뮬레이션한다(스텝 20개).
+#   time()을 쓰지 않는 룰(CollectorDown, XR-I 카운트 룰)의 그룹은 기준 시각과 무관해 그대로 둔다.
 #   `+0xN` = 동일값 N+1개(30s 간격). 시리즈 길이는 eval_time 이상이어야 한다.
 # [REQ-WM-025] 모든 alert에 tier(PAGE|TICKET) 라벨이 부여되므로 exp_labels에 tier를 명시한다
 #   (누락 시 vmalert-tool이 라벨 불일치로 FAILED 처리).
@@ -68,13 +73,14 @@ tests:
   # 룰 2: CollectorBatchStale(그룹2, 28h) — 장중 게이트 ANDing(휴장 억제)
   # [SPEC-OBSV-WATERMARK-001 REQ-WM-023] CollectorBatchCompletenessLow는 완전 제거됨(AC-1, 상단 주석).
   # ===========================================================================
-  # anchor=-105000 → t=0 staleness=105000s > 28h(100800s). for:5m → eval_time=10m 발화.
+  # anchor=-18600(=86400-105000) → t=0 staleness=105000s > 28h(100800s). for:5m → eval_time=10m 발화.
 
-  # T6. last_load=-105000(>28h stale) + market_open==1 → 발화.
+  # T6. last_load=-18600(86400-105000, >28h stale) + market_open==1 → 발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="news"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -94,9 +100,10 @@ tests:
 
   # T7. 동일 갭이지만 market_open==0(휴장) → 억제(미발화).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="news"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '0+0x30'
     alert_rule_test:
@@ -109,9 +116,10 @@ tests:
   #     ACTIVE 워터마크 신선도로 전환되어 그룹2 기본 28h 룰에서 제외됨 — stale>28h+market_open==1
   #     이어도 그룹2에서는 미발화(워터마크 신선도 그룹이 대신 커버).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-supply-investor"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -129,13 +137,14 @@ tests:
   # ===========================================================================
   # SPEC-OBSV-WATERMARK-001 REQ-WM-024 — 신규 Module E 실행 신선도 라벨 유닛테스트
   # ===========================================================================
-  # anchor=-4000 → t=0 staleness=4000s > 1h(3600s).
+  # anchor=82400(=86400-4000) → t=0 staleness=4000s > 1h(3600s).
 
   # TI-WM-E-001. [발화] overseas-news stale>1h AND us_market_open==1 AND holiday_count>=20 → 발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-news"}'
-        values: '-4000+0x30'
+        values: '82400+0x30'
       - series: 'aaa_collector_us_market_open'
         values: '1+0x30'
       - series: 'aaa_collector_us_market_gate_holiday_count'
@@ -157,9 +166,10 @@ tests:
 
   # TI-WM-E-002. [무발화] overseas-news stale>1h 이지만 us_market_open==0(장외) → 억제.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-news"}'
-        values: '-4000+0x30'
+        values: '82400+0x30'
       - series: 'aaa_collector_us_market_open'
         values: '0+0x30'
       - series: 'aaa_collector_us_market_gate_holiday_count'
@@ -182,16 +192,18 @@ tests:
   # [2026-07-12 REQ-XR-022 컷오버 완료] 신규 그룹이 구 그룹5/6/9b/9c 및 그룹2의 게이트-레거시
   # 3배치+watchlist-sync-krx 해당분을 대체 완료(§8.1/§8.2 확인). 조건은 (i) last_load < expected_run
   # 와 (ii) time()-expected_run-run_margin > 0 를 동시에 요구한다.
-  # 음수 anchor: expected_run=-10000, margin=3600 → (ii) t+10000-3600>0 이 t=0부터 참.
-  # (i)는 last_load와 expected_run의 대소 비교뿐이라 음수끼리로 재현.
+  # anchor(기준 시각 86400 기준): expected_run=76400(=86400-10000), margin=3600(기간 — 밀지 않음)
+  #   → (ii) (86400+t)-76400-3600 = t+6400>0 이 t=0부터 참.
+  # (i)는 last_load와 expected_run의 대소 비교뿐이라 두 값을 같은 양만큼 밀어도 결과가 같다.
 
-  # TI-XR-H-001. [발화] last_load(-20000) < expected_run(-10000) + (ii) t=0부터 참 → for:5m 후 발화.
+  # TI-XR-H-001. [발화] last_load(66400) < expected_run(76400) + (ii) t=0부터 참 → for:5m 후 발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-daily"}'
-        values: '-20000+0x30'
+        values: '66400+0x30'
       - series: 'aaa_collector_batch_expected_run_seconds{batch="overseas-daily"}'
-        values: '-10000+0x30'
+        values: '76400+0x30'
       - series: 'aaa_collector_batch_run_margin_seconds{batch="overseas-daily"}'
         values: '3600+0x30'
     alert_rule_test:
@@ -209,13 +221,14 @@ tests:
               description: "배치 overseas-daily의 예정 실행 시각 + 허용 마진이 경과했으나 완료 기록 없음 — 실행 실패 또는 스케줄 누락."
               action: "collector 로그(overseas-daily 실행·오류) → CatchUpRunner 재실행 여부·KIS 호출 실패 확인"
 
-  # TI-XR-H-002. [무발화] last_load(-5000) >= expected_run(-10000) → (i) 거짓 → 미발화(직전 슬롯 성공 완료).
+  # TI-XR-H-002. [무발화] last_load(81400) >= expected_run(76400) → (i) 거짓 → 미발화(직전 슬롯 성공 완료).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-daily"}'
-        values: '-5000+0x30'
+        values: '81400+0x30'
       - series: 'aaa_collector_batch_expected_run_seconds{batch="overseas-daily"}'
-        values: '-10000+0x30'
+        values: '76400+0x30'
       - series: 'aaa_collector_batch_run_margin_seconds{batch="overseas-daily"}'
         values: '3600+0x30'
     alert_rule_test:
@@ -224,14 +237,15 @@ tests:
         alertname: CollectorBatchStaleExpectedRun
         exp_alerts: []
 
-  # TI-XR-H-003. [무발화] last_load(-30000) < expected_run(20000)로 (i) 참이나, 슬롯+마진 미경과
-  #   (eval 10m=600s → 600-20000-3600<0) → (ii) 거짓 → 미발화(마진 유예 구간).
+  # TI-XR-H-003. [무발화] last_load(56400) < expected_run(106400)로 (i) 참이나, 슬롯+마진 미경과
+  #   (eval 10m=600s → (86400+600)-106400-3600<0) → (ii) 거짓 → 미발화(마진 유예 구간).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-daily"}'
-        values: '-30000+0x30'
+        values: '56400+0x30'
       - series: 'aaa_collector_batch_expected_run_seconds{batch="overseas-daily"}'
-        values: '20000+0x30'
+        values: '106400+0x30'
       - series: 'aaa_collector_batch_run_margin_seconds{batch="overseas-daily"}'
         values: '3600+0x30'
     alert_rule_test:

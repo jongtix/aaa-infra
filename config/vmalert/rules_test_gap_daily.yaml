@@ -4,13 +4,16 @@
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
 #   또는: vmalert-tool unittest --files='/rules/rules_test_*.yaml'  (순차, CWD=config/vmalert 마운트)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.145.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_gap_daily.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
-# [시간 모델 — 음수 anchor] unittest의 time()은 eval_time(초, 0=epoch 기준)과 동일.
+# [시간 모델 — 기준 시각 86400 + anchor] vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+#   2000-01-01로 바뀌었다(업스트림 Update Note 1, #11219/#11437). 모든 테스트 그룹에
+#   `start_timestamp: 86400`(1970-01-02, 허용 최소값, v1.158.0 #11807)을 지정해
+#   time() = 86400 + eval_time으로 고정하고, 절대 시각인 last_load는 86400만큼 밀어 적는다.
 #   룰이 `time() - last_load > 임계` 차이값 비교이므로, "X시간 경과"는 eval_time을 X까지
-#   감는 대신 last_load anchor를 -(임계+마진)으로 두고 eval_time은 for: 5m 충족에 필요한
+#   감는 대신 last_load anchor를 86400-(임계+마진)으로 두고 eval_time은 for: 5m 충족에 필요한
 #   10m만 시뮬레이션한다(스텝 20개). t=0부터 조건이 이미 참이므로 eval_time=10m에 발화한다.
 #   경계 미발화 케이스는 anchor를 임계 미만 staleness로 잡아 재현한다(예: T31).
 #   `+0xN` = 동일값 N+1개(30s 간격). 시리즈 길이는 eval_time 이상이어야 한다.
@@ -27,8 +30,8 @@ tests:
   # ===========================================================================
   # SPEC-OBSV-BATCH-COVERAGE-001 — 신규 배치 모니터링 사각 해소
   # ===========================================================================
-  # anchor 계산: 28h 임계=100800s → 초과 anchor=-105000 / 미만(25h) anchor=-90000.
-  #              1h 임계=3600s → 초과 anchor=-4000.
+  # anchor 계산(기준 시각 86400): 28h 임계=100800s → 초과 anchor=-18600(=86400-105000)
+  #              / 미만(25h) anchor=-3600(=86400-90000). 45.8h 갭 anchor=-78600(=86400-165000).
   # 시리즈 길이: eval_time 10m=600s → N=20, 여유분 포함 `+0x30`(31샘플=900s 커버).
 
   # ===========================================================================
@@ -39,9 +42,10 @@ tests:
   # T12. [REQ-WM-024 신규 제외 재확인] domestic-invest-opinion(series=analyst-estimates 대응)도
   #      ACTIVE 워터마크 신선도로 전환되어 그룹2 기본 28h 룰에서 제외됨 — stale+market_open==1이어도 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-invest-opinion"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -54,9 +58,10 @@ tests:
   #      모델(collector-collection-gap-expected-run)로 재분류되어 구 그룹2 필터에서 제외됨 —
   #      stale+market_open==1이어도 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="watchlist-sync-krx"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -70,11 +75,12 @@ tests:
   #      왔다(2026-07-13 실측). 접미사 라벨 명시 나열로 정정 후 두 라벨 모두 미발화를 고정한다.
   #      한쪽이라도 제외에서 빠지면 이 케이스가 발화를 감지해 실패한다.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="extended-hours-pre"}'
-        values: '-165000+0x30'
+        values: '-78600+0x30'
       - series: 'aaa_collector_batch_last_load_seconds{batch="extended-hours-after"}'
-        values: '-165000+0x30'
+        values: '-78600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -88,9 +94,10 @@ tests:
   #      제외하지 않으면 매주 월요일 오발. 실행 감시는 expected-run 모델(레지스트리 편입)이 전담.
   #      stale>28h + market_open==1이어도 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="market-usdkrw"}'
-        values: '-165000+0x30'
+        values: '-78600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -103,9 +110,10 @@ tests:
   #      batch 필터(batch!~"overseas-.*") 로 collector-collection-gap에서 미발화.
   #      overseas-daily는 예상-실행 모델(collector-collection-gap-expected-run)이 전담 — 28h 룰은 오발하지 않아야 함.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-daily"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -117,9 +125,10 @@ tests:
   # T15. [REQ-WM-024 신규 제외 재확인] macro-external(series=macro-ecos/macro-fred 공유 배치)도
   #      ACTIVE 워터마크 신선도로 전환되어 그룹2 기본 28h 룰에서 제외됨 — stale+market_open==1이어도 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="macro-external"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -132,9 +141,10 @@ tests:
   #       stale>28h + market_open==1 이면 발화 — 위 제외 케이스들이 "필터 때문"임을 보증하는
   #       자기 검증 케이스(음수 anchor 모델 전환 시 추가).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-financial"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
       - series: 'aaa_collector_market_open'
         values: '1+0x30'
     alert_rule_test:
@@ -170,9 +180,10 @@ tests:
 
   # T30. [발화] watchlist-sync-us stale>28h → 발화(게이트 무관, 매일 잡이라 무억제).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="watchlist-sync-us"}'
-        values: '-105000+0x30'
+        values: '-18600+0x30'
     alert_rule_test:
       - eval_time: 10m
         groupname: collector-collection-gap-watchlist-us
@@ -189,11 +200,12 @@ tests:
               action: "collector 로그(watchlist-sync-us 실행분) → 실행 여부·KIS 오류 확인"
 
   # T31. [무발화] watchlist-sync-us stale<28h → 미발화(정상 24h 주기 허용).
-  # anchor=-90000(25h) → t=0~10m staleness=90000~90600s < 28h(100800s) → 미발화.
+  # anchor=-3600(=86400-90000, 25h) → t=0~10m staleness=90000~90600s < 28h(100800s) → 미발화.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="watchlist-sync-us"}'
-        values: '-90000+0x30'
+        values: '-3600+0x30'
     alert_rule_test:
       - eval_time: 10m
         groupname: collector-collection-gap-watchlist-us
@@ -202,6 +214,7 @@ tests:
 
   # T32. [absent 억제] watchlist-sync-us 시계열 부재 → 미발화(AC-6 / REQ-010).
   - interval: 30s
+    start_timestamp: 86400
     input_series: []
     alert_rule_test:
       - eval_time: 10m

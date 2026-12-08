@@ -4,7 +4,7 @@
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
 #   또는: vmalert-tool unittest --files='/rules/rules_test_*.yaml'  (순차, CWD=config/vmalert 마운트)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.147.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_backup.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
@@ -16,9 +16,14 @@
 #   미발화로 오판됨 — 최초 작성 시 30s 간격 3점짜리 짧은 시리즈로 시도했다가
 #   이 실패를 실측하고 정정함). 30s 그리드로 28h를 표현하면 3,362스텝이 되므로
 #   1h로 굵게 잡아 스텝 수를 1/120로 줄인다.
-# [메트릭 값 모델] 두 alert 모두 마지막 성공 시각(t=0으로 고정)에 값 0을 푸시한
-#   것으로 모델링한다 — time()이 곧 eval_time(0=epoch 기준)이므로
-#   time()-last_over_time(...) = eval_time - 0 = eval_time이 되어, 원하는
+# [시간 모델 — 기준 시각 86400] vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+#   1970-01-01에서 2000-01-01로 바뀌었다(업스트림 Update Note 1, #11219/#11437). 그래서
+#   각 테스트 그룹에 `start_timestamp: 86400`(1970-01-02, VM 스토리지가 1970-01-01을
+#   예약하므로 허용 최소값, v1.158.0 #11807)을 지정해 time() = 86400 + eval_time으로 고정한다.
+#   이 기준 시각은 time()을 쓰는 룰을 검증하는 모든 샤드에서 동일한 단일 상수다.
+# [메트릭 값 모델] 두 alert 모두 마지막 성공 시각(시뮬레이션 시작 t=0, 즉 Unix 86400)에
+#   값 86400을 푸시한 것으로 모델링한다 — 절대 시각인 값도 기준 시각만큼 함께 밀었으므로
+#   time()-last_over_time(...) = (86400 + eval_time) - 86400 = eval_time이 되어, 원하는
 #   staleness(경과 시간)를 eval_time만으로 직접 제어할 수 있다.
 # [for: 1m 반영] 두 alert 모두 for: 1m이므로 threshold를 막 넘는 시점(경계, 1스텝째
 #   true)에서는 미발화할 수 있어 발화 시나리오는 threshold를 넘긴 후 최소 2스텝
@@ -35,15 +40,16 @@ tests:
   # ===========================================================================
   # 룰: BackupMysqlFullStale — REQ-VF-002 / AC-VF-002
   # ===========================================================================
-  # 시리즈 길이: eval_time 32h → N = 32(1h 간격 33점, `0+0x32`)로 24h/32h 두
+  # 시리즈 길이: eval_time 32h → N = 32(1h 간격 33점, `86400+0x32`)로 24h/32h 두
   #   eval_time을 모두 커버.
 
-  # TI-BK-DM-001. [발화] 마지막 성공(t=0, 값 0) 이후 28시간(100,800s) threshold를
+  # TI-BK-DM-001. [발화] 마지막 성공(t=0, 값 86400) 이후 28시간(100,800s) threshold를
   #   4시간(2스텝) 이상 초과한 32시간 시점 → 발화.
   - interval: 1h
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_backup_last_success_timestamp_seconds{mode="full"}'
-        values: '0+0x32'
+        values: '86400+0x32'
     alert_rule_test:
       - eval_time: 32h
         groupname: backup-mysql-deadman
@@ -62,9 +68,10 @@ tests:
   # TI-BK-DM-002. [무발화] 정상 daily(24시간) 간격 시나리오 — 다음 예정 백업 시각
   #   (24시간 후)에는 아직 threshold(28시간) 미도달 → 미발화.
   - interval: 1h
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_backup_last_success_timestamp_seconds{mode="full"}'
-        values: '0+0x32'
+        values: '86400+0x32'
     alert_rule_test:
       - eval_time: 24h
         groupname: backup-mysql-deadman
@@ -74,14 +81,15 @@ tests:
   # ===========================================================================
   # 룰: BackupMysqlBinlogStale — REQ-VF-005(OP-4 확정) / AC-VF-005
   # ===========================================================================
-  # 시리즈 길이: eval_time 8h → N = 8(1h 간격 9점, `0+0x8`)로 1h/8h 두 eval_time을 모두 커버.
+  # 시리즈 길이: eval_time 8h → N = 8(1h 간격 9점, `86400+0x8`)로 1h/8h 두 eval_time을 모두 커버.
 
-  # TI-BK-DM-003. [발화] 마지막 성공(t=0, 값 0) 이후 6시간(21,600s) threshold를
+  # TI-BK-DM-003. [발화] 마지막 성공(t=0, 값 86400) 이후 6시간(21,600s) threshold를
   #   2시간(2스텝) 이상 초과한 8시간 시점 → 발화.
   - interval: 1h
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_backup_last_success_timestamp_seconds{mode="binlog"}'
-        values: '0+0x8'
+        values: '86400+0x8'
     alert_rule_test:
       - eval_time: 8h
         groupname: backup-mysql-deadman
@@ -100,9 +108,10 @@ tests:
   # TI-BK-DM-004. [무발화] 정상 매시(1시간) 간격 시나리오 — 다음 예정 binlog 복사
   #   시각(1시간 후)에는 아직 threshold(6시간) 미도달 → 미발화.
   - interval: 1h
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_backup_last_success_timestamp_seconds{mode="binlog"}'
-        values: '0+0x8'
+        values: '86400+0x8'
     alert_rule_test:
       - eval_time: 1h
         groupname: backup-mysql-deadman

@@ -3,7 +3,7 @@
 # SPEC-OBSV-ANALYZER-DEADMAN-001 REQ-DMR-006~011 (M3/M4)
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
-# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.147.0 \
+# 실행(이 파일만): docker run --rm -v "$PWD":/rules victoriametrics/vmalert-tool:v1.158.0 \
 #     unittest --files=/rules/rules_test_analyzer_inference.yaml
 # rule_files 는 본 파일 기준 상대경로(rules.yml = 같은 디렉토리).
 #
@@ -23,10 +23,13 @@
 # 조건 모두 충족: (a) drift = collector_last_load - analyzer_last_cycle >= 60초,
 # (b) time() - collector_last_load > 35분(CATCHUP_MARGIN, 잠정값·M5 재확인 대상).
 #
-# [시간 모델] unittest의 time()은 eval_time(초, 0=epoch 기준)과 동일. 이 파일의
-# 게이지 값은 collector-collection-gap-expected-run 등 기존 그룹과 동일 관례로
-# "0 또는 음수 상수"를 사용해 time() - value 형태로 경과시간을 직접 읽을 수
-# 있게 한다(예: 값 0, eval_time=300 → 경과 300초).
+# [시간 모델 — 기준 시각 86400] vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
+# 2000-01-01로 바뀌어(업스트림 Update Note 1, #11219/#11437) 각 테스트 그룹에
+# `start_timestamp: 86400`(1970-01-02, 허용 최소값, v1.158.0 #11807)을 지정한다 —
+# time() = 86400 + eval_time. 절대 시각인 게이지 값(collector last_load·analyzer
+# last_cycle)은 모두 기준 시각 86400만큼 밀어 "기준 시각 + 상대 오프셋"으로 적는다
+# (예: 값 86400 = t=0 시점, eval_time=300 → 경과 300초; 값 -3600 = t=0보다 90000초 전).
+# 두 게이지를 같은 양만큼 밀었으므로 drift(차이)는 그대로다.
 # =============================================================================
 
 rule_files:
@@ -45,11 +48,12 @@ tests:
   #   collector 완료로부터의 경과 시간(eval_time=300s=5분)이 CATCHUP_MARGIN(35분)
   #   이내이므로 아직 정체로 판정하지 않는다 — AC-DMR-009.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-daily"}'
-        values: '0+0x15'
+        values: '86400+0x15'
       - series: 'aaa_analyzer_inference_last_cycle_seconds{market="domestic"}'
-        values: '-90000+0x15'
+        values: '-3600+0x15'
     alert_rule_test:
       - eval_time: 300s
         groupname: analyzer-inference-deadman
@@ -61,11 +65,12 @@ tests:
   #   상태(drift=90000s >= 60s) — eval_time=2130s(35분+30초, CATCHUP_MARGIN
   #   경과)에서 발화한다 — AC-DMR-010.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-daily"}'
-        values: '0+0x75'
+        values: '86400+0x75'
       - series: 'aaa_analyzer_inference_last_cycle_seconds{market="domestic"}'
-        values: '-90000+0x75'
+        values: '-3600+0x75'
     alert_rule_test:
       - eval_time: 2130s
         groupname: analyzer-inference-deadman
@@ -88,9 +93,10 @@ tests:
   #   찰나의 창을 대리). label_replace 조인 상대가 없어 결과 벡터가 비므로
   #   구 absent_over_time 설계와 달리 상시 발화 재발 없이 무발화한다 — REQ-DMR-011(c).
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="overseas-daily"}'
-        values: '0+0x15'
+        values: '86400+0x15'
     alert_rule_test:
       - eval_time: 300s
         groupname: analyzer-inference-deadman
@@ -99,15 +105,16 @@ tests:
 
   # TI-DMR-DEADMAN-004. [무발화, 캐치업 완료 — 부가 회귀 가드] collector
   #   (domestic-daily)가 t=0에 완료해 경과 시간은 마진(35분)을 이미 초과했지만
-  #   (eval_time=2130s), analyzer(domestic)가 그 이후(t=100s)에 사이클을
-  #   완료해 이미 따라잡음(drift = 0 - 100 = -100 < 60) — 마진 초과 단독으로는
+  #   (eval_time=2130s), analyzer(domestic)가 그 이후(t=100s, 값 86500)에 사이클을
+  #   완료해 이미 따라잡음(drift = 86400 - 86500 = -100 < 60) — 마진 초과 단독으로는
   #   발화하지 않고 drift 조건(REQ-DMR-008 (a))도 함께 충족해야 함을 확인.
   - interval: 30s
+    start_timestamp: 86400
     input_series:
       - series: 'aaa_collector_batch_last_load_seconds{batch="domestic-daily"}'
-        values: '0+0x75'
+        values: '86400+0x75'
       - series: 'aaa_analyzer_inference_last_cycle_seconds{market="domestic"}'
-        values: '100+0x75'
+        values: '86500+0x75'
     alert_rule_test:
       - eval_time: 2130s
         groupname: analyzer-inference-deadman

@@ -6,6 +6,13 @@
 
 ### Fixed
 
+- VictoriaMetrics·vmalert v1.147.0 → v1.158.0 상향 + vmalert unittest 기준 시각 정합 (`docker-compose.yml`, `config/vmalert/rules_test_*.yaml`, `.github/dependabot.yml`, 관련: aaa-infra#139)
+  - #139 원인 정정 — v1.148.0부터의 unittest 실패는 "time()이 호스트 벽시계로 바뀐 회귀"가 아니라 vmalert-tool unittest 기본 시작 시각이 1970-01-01에서 2000-01-01로 바뀐 의도된 변경이다(v1.148.0 Update Note 1, 업스트림 #11219/#11437). 기존 테스트는 `time() == eval_time`(기준 0)을 전제로 작성되어 있었다
+  - 테스트 이관 — v1.158.0에서 추가된 테스트 그룹별 `start_timestamp`(업스트림 #11807)를 `86400`(1970-01-02, VM 스토리지가 1970-01-01을 예약하므로 허용 최솟값)으로 지정해 `time() = 86400 + eval_time`으로 고정. time()을 쓰는 룰을 검증하는 그룹에만 적용하고, 절대 시각인 시리즈(last_load·expected_run·gate last_update·tick last_seen·backup last_success·analyzer last_cycle)만 86400만큼 밀었다. 기간·개수 값(run_margin 등)과 boot-unset 센티널 0은 그대로 둔다. 룰(`rules.yml`)과 기대값은 변경 없음
+  - 이관 전 v1.158.0에서는 12개 샤드 중 6개(core·gap_daily·watermark_slow·websocket·backup·analyzer_inference)가 실패했고, 통과하던 발화 케이스 일부(core_slow T8, gap_weekly T23/T24 등)도 기준 시각이 약 30년 뒤라 임계와 무관하게 발화하고 있었다. 이관 후 로컬 `run-unittests.sh` 12개 샤드 전부 통과
+  - v1.158.0은 일별 인덱스만 기록한다(v1.158.0 Update Note 3, 업스트림 #11196) — 같은 데이터 디렉터리로 이전 버전에 되돌리면 상향 이후 적재분을 조회할 수 없고, `-disablePerDayIndex`도 추가하면 안 된다(compose 주석에 기록)
+  - 업스트림 릴리스 노트상 보안 수정(Go·Alpine 베이스 갱신, vmui XSS 수정, native import 수정)이 포함된다. 로컬에서 이미지 베이스가 Alpine 3.25이고 healthcheck용 `wget`이 있음을 확인
+  - `.github/dependabot.yml`의 VM·vmalert `ignore` 2건(#139 고정용)을 제거해 자동 범프를 다시 받는다
 - cadvisor 컨테이너 메모리 한도 256M → 512M 상향 (`docker-compose.yml`, `docs/TECHSPEC.md` 메모리 예산 표 합계 5,136MB로 재산정)
   - 2026-11-11 06:25~08:31 KST에 OOM kill 7회 발생, 직전 최소 48시간 working set이 한도(256MiB)에 근접(약 250~255MiB). 한도 상향만 한 조치이며 메모리 증가 원인(호스트 systemd cgroup 추적 등)은 별도 조사 대상
 - VictoriaLogs distroless 이미지 전환으로 실행 불가해진 healthcheck 제거 + vmalert 외부 생존 감시로 대체 (SPEC-OBSV-VLOGS-HEALTH-001, REQ-VLH-001~008)

@@ -269,10 +269,15 @@ services:
   # --- VictoriaMetrics: 수집 정상성 메트릭 스크랩/저장 (외부 판정 TSDB) ---
   victoriametrics:
     # [HARD] VM·vmalert 동일 버전 태그 고정. latest 금지(mysql 8.4·redis 8.8 선례).
-    # [#139 핀 롤백] v1.148.0+는 vmalert-tool unittest의 time()이 epoch-0 시뮬레이션 시계에서
-    # 호스트 벽시계로 바뀌는 업스트림 회귀로 CI 4개 샤드 실패(v1.149.0도 미수정 실측).
-    # 업스트림 수정 릴리스 확인(probe_test.yaml 재검) 전까지 v1.147.0 고정 — dependabot 범프 자동수용 금지.
-    image: victoriametrics/victoria-metrics:v1.147.0
+    # [#139 원인 정정] v1.148.0+의 unittest 실패는 "time()이 호스트 벽시계로 바뀐 회귀"가 아니라
+    # vmalert-tool unittest 기본 시작 시각이 1970-01-01 → 2000-01-01로 바뀐 의도된 변경이다
+    # (v1.148.0 Update Note 1, 업스트림 #11219/#11437 — 원복 없음). v1.158.0의 테스트 그룹별
+    # `start_timestamp`(#11807)로 기준 시각을 86400(1970-01-02)에 고정하고 테스트를 이관해 해소했다
+    # (config/vmalert/rules_test_*.yaml 헤더 주석 참조).
+    # [다운그레이드 금지] v1.158.0은 일별 인덱스(per-day index)만 기록한다(v1.158.0 Update Note 3,
+    # 업스트림 #11196). 같은 데이터 디렉터리로 이전 버전에 되돌리면 상향 이후 적재분을 조회할 수 없고,
+    # 이후에도 `-disablePerDayIndex`를 추가하면 안 된다.
+    image: victoriametrics/victoria-metrics:v1.158.0
     container_name: aaa-victoriametrics
     restart: unless-stopped
     # [D2 개정, #119] VM 512M: 단노드 통상 RSS 100~200M+에 TSDB merge/쿼리 스파이크·OOM 크래시루프 마진을
@@ -319,8 +324,9 @@ services:
   # --- vmalert: VM 데이터로 룰 평가 → Alertmanager 통지 (외부 판정기) ---
   vmalert:
     # [HARD] VM과 동일 버전 태그 유지 — 같은 릴리스에서 함께 배포됨.
-    # [#139 핀 롤백] 위 victoriametrics 주석 참조 — unittest time() 회귀로 v1.147.0 고정.
-    image: victoriametrics/vmalert:v1.147.0
+    # [#139 원인 정정] 위 victoriametrics 주석 참조 — unittest 기본 시작 시각 변경(v1.148.0)을
+    # start_timestamp(v1.158.0)로 해소. run-unittests.sh가 이 태그로 vmalert-tool 버전을 정한다.
+    image: victoriametrics/vmalert:v1.158.0
     container_name: aaa-vmalert
     restart: unless-stopped
     deploy:
