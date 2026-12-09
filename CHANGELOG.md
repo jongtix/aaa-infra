@@ -14,6 +14,15 @@
   - 기존 `auto-merge` job은 스텝을 바꾸지 않고 `needs: decide`와 판정 조건만 더했다. 같은 PR의 겹친 실행은 최신 실행만 남긴다(워크플로 `concurrency`), fork에서 온 PR은 판정·병합 모두 건너뛴다
   - 한계 — 이미 켜진 auto-merge를 끄는 장치는 해제 시도 하나뿐이고 main의 필수 체크는 `status-check` 하나라, 해제가 권한 부족으로 실패하거나 `status-check` 통과보다 늦으면 병합될 수 있다. 사람 검토 판정이 난 PR은 운영자가 auto-merge 상태를 확인한다
 
+### Changed
+
+- 주간 CVE 스캔이 서드파티 이미지를 compose 태그가 아니라 NAS에서 실제로 실행 중인 이미지의 digest로 스캔 (`.github/workflows/cve-scan.yml`, `.github/scripts/cve-scan-targets.sh`, SPEC-INFRA-CVE-SCAN-005)
+  - 배경 — 같은 태그로 재빌드되는 이미지(`mysql:8.4`·`redis:8.12` 등)는 레지스트리 내용이 바뀌어도 NAS 컨테이너는 그대로라, 주간 알림이 NAS가 돌리지도 않는 이미지의 수치를 보고해 왔다(2026-12-08 실측: mysql 알림 HIGH 33, 실행본 HIGH 155)
+  - 새 `inspect-running` job(NAS self-hosted, 예약·수동 실행만)이 compose가 지정한 컨테이너의 실행 상태·생성 시 참조·레지스트리 digest만 `docker inspect`로 읽어 아티팩트(보존 1일)로 넘긴다. NAS에서 pull·재시작·재생성은 하지 않는다
+  - `scan-thirdparty`는 수집 job을 최대 20분 기다린 뒤, 이미지마다 실행본 digest를 스캔한다. 러너 무응답·컨테이너 없음·digest 없음 등으로 실행본을 확인하지 못한 이미지는 지금처럼 레지스트리 최신본을 스캔하고 사유를 남긴다
+  - 실행본과 레지스트리 최신본을 linux/amd64 이미지 기준으로 비교한다(다른 아키텍처만 재빌드된 경우는 같은 이미지로 본다)
+  - 실행본을 스캔하므로 첫 실행부터 일부 이미지의 HIGH 수치가 크게 늘 수 있다 — 새 취약점이 아니라 지금까지 가려져 있던 실제 상태다
+
 ### Fixed
 
 - cadvisor 이미지를 `gcr.io/cadvisor/cadvisor:v0.55.1` → `ghcr.io/google/cadvisor:v0.61.1`로 전환 (`docker-compose.yml`)
