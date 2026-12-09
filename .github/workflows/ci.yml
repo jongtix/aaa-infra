@@ -190,6 +190,15 @@ jobs:
           cd .github/deploy
           docker run --rm -v "$PWD":/mnt -w /mnt koalaman/shellcheck:stable -S warning -x ./*.sh
 
+      - name: shellcheck (.github/scripts — SPEC-INFRA-CVE-SCAN-005 신규 스크립트 한정)
+        # 기존 trivyignore-expiry-check.sh는 대상에 넣지 않는다 — 이 SPEC과 무관한 경고로
+        # CI가 붉어지는 일을 피하기 위함(SPEC-INFRA-CVE-SCAN-005 plan.md § 파일 배치).
+        # 테스트 파일이 스크립트를 source하므로 디렉토리 안에서 -x로 실행한다.
+        run: |
+          cd .github/scripts
+          docker run --rm -v "$PWD":/mnt -w /mnt koalaman/shellcheck:stable -S warning -x \
+            cve-scan-targets.sh cve-scan-targets_test.sh
+
   # --- CD reflect.sh 런타임 회귀 테스트 (SPEC-INFRA-CICD-003 REQ-CDF-009~011) ---
   # shellcheck는 정적 검사뿐이라 awk 구현체 차이로 생기는 런타임 결함을 못 잡는다.
   # NAS 배포 러너의 awk는 mawk 1.3.4이므로 이 job도 mawk로 reflect_test.sh를 실행한다
@@ -237,11 +246,43 @@ jobs:
 
           bash .github/deploy/reflect_test.sh
 
+  # --- .github/scripts 런타임 테스트 (SPEC-INFRA-CVE-SCAN-005) ---
+  # cve-scan-targets.sh의 compose 파싱·수집 함수는 NAS 러너(mawk 1.3.4)에서 돈다.
+  # deploy-reflect-test와 같은 방식으로 mawk를 강제해 BSD awk·gawk에서만 통과하는 회귀를 잡는다.
+  github-scripts-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: cve-scan-targets_test.sh (mawk 강제)
+        run: |
+          set -euo pipefail
+          if ! command -v mawk >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq mawk
+          fi
+          shim_dir="$RUNNER_TEMP/awk-shim"
+          mkdir -p "$shim_dir"
+          ln -sf "$(command -v mawk)" "$shim_dir/awk"
+          export PATH="$shim_dir:$PATH"
+          awk_real="$(readlink -f "$(command -v awk)")"
+          echo "[diag] 실행 awk: $awk_real ($(awk -W version 2>&1 | head -1))"
+          case "$awk_real" in
+            */mawk) ;;
+            *) echo "[FAIL] awk가 mawk로 해석되지 않음: $awk_real"; exit 1 ;;
+          esac
+          bash .github/scripts/cve-scan-targets_test.sh
+
   # --- required_status_checks 집계 (SPEC-INFRA-CICD-002 M3, REQ-014) ---
   # 4개 레포 main-protection 룰셋의 required_status_checks가 이 컨텍스트를 감시한다.
-  # 개별 job 7개를 하나의 status로 묶어야 룰셋 설정이 7개 job명을 각각 추적하지 않아도 된다.
+  # 개별 job들을 하나의 status로 묶어야 룰셋 설정이 job명을 각각 추적하지 않아도 된다.
   status-check:
-    needs: [compose-config, vmalert-unittest, amtool-check, vm-scrape-dryrun, vector-validate, shellcheck, deploy-reflect-test]
+    needs: [compose-config, vmalert-unittest, amtool-check, vm-scrape-dryrun, vector-validate, shellcheck, deploy-reflect-test, github-scripts-test]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: {}
