@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Security
+
+- NAS self-hosted 러너에서 실행되는 action의 Dependabot 갱신 PR은 자동 병합하지 않고 사람 검토로 돌림 (`.github/workflows/dependabot-auto-merge.yml`, `.github/scripts/selfhosted-actions.sh`, SPEC-INFRA-CVE-SCAN-005 REQ-CVE-017)
+  - 배경 — NAS 러너 사용자는 `docker` 그룹 소속이라 호스트 root와 같은 권한을 가진다. 지금까지는 메이저가 아닌 action 갱신이 사람 검토 없이 main에 들어가 다음 실행에서 그대로 NAS에서 돌았다
+  - 새 `decide` job이 판정 시점의 base 브랜치 워크플로 파일에서 "GitHub-hosted 레이블 리터럴로만 지정되지 않은 job"이 쓰는 action 집합을 파생하고, PR diff의 `uses:` 변경 줄과 대조한다. 겹치면 auto-merge를 걸지 않고, 이미 켜져 있으면 해제를 시도하며, 사유 코멘트를 단다. 해제·코멘트가 실패하면 PR에 실패 체크로 드러난다
+  - 판정 job에는 `uses:`·`container:`·`services:`가 없고 입력은 전부 `gh api`로 읽는다 — 검토 대상 PR이 바꾼 action 코드가 판정보다 먼저 돌지 않는다. 판정 규칙(스크립트)도 PR이 아니라 base 브랜치에서 받는다
+  - 판정 불가 입력(파일 조회·해석 실패, patch 생략, 재사용 워크플로 호출 등)과 자동 병합 워크플로 자체를 바꾸는 PR도 사람 검토로 보낸다(fail-closed). 그래서 `actions/checkout`(hosted job도 씀)과 `dependabot/fetch-metadata`·`actions/create-github-app-token` 갱신 PR은 앞으로 항상 사람 검토다
+  - 기존 `auto-merge` job은 스텝을 바꾸지 않고 `needs: decide`와 판정 조건만 더했다. 같은 PR의 겹친 실행은 최신 실행만 남긴다(워크플로 `concurrency`), fork에서 온 PR은 판정·병합 모두 건너뛴다
+  - 한계 — 이미 켜진 auto-merge를 끄는 장치는 해제 시도 하나뿐이고 main의 필수 체크는 `status-check` 하나라, 해제가 권한 부족으로 실패하거나 `status-check` 통과보다 늦으면 병합될 수 있다. 사람 검토 판정이 난 PR은 운영자가 auto-merge 상태를 확인한다
+
 ### Fixed
 
 - cadvisor 이미지를 `gcr.io/cadvisor/cadvisor:v0.55.1` → `ghcr.io/google/cadvisor:v0.61.1`로 전환 (`docker-compose.yml`)

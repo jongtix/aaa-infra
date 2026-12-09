@@ -197,7 +197,8 @@ jobs:
         run: |
           cd .github/scripts
           docker run --rm -v "$PWD":/mnt -w /mnt koalaman/shellcheck:stable -S warning -x \
-            cve-scan-targets.sh cve-scan-targets_test.sh
+            cve-scan-targets.sh cve-scan-targets_test.sh \
+            selfhosted-actions.sh selfhosted-actions_test.sh
 
   # --- CD reflect.sh 런타임 회귀 테스트 (SPEC-INFRA-CICD-003 REQ-CDF-009~011) ---
   # shellcheck는 정적 검사뿐이라 awk 구현체 차이로 생기는 런타임 결함을 못 잡는다.
@@ -277,6 +278,15 @@ jobs:
             *) echo "[FAIL] awk가 mawk로 해석되지 않음: $awk_real"; exit 1 ;;
           esac
           bash .github/scripts/cve-scan-targets_test.sh
+
+      - name: selfhosted-actions_test.sh (자동 병합 판정)
+        # dependabot-auto-merge.yml의 decide job과 같은 러너 이미지에서 같은 도구(YAML 파서·jq)로
+        # 판정 스크립트를 검증한다. 테스트가 고른 YAML 파서를 첫 줄에 출력한다(plan.md PRE-9(c)).
+        run: |
+          set -euo pipefail
+          echo "[diag] yq: $(yq --version 2>&1 || echo 없음)"
+          echo "[diag] jq: $(jq --version 2>&1 || echo 없음)"
+          bash .github/scripts/selfhosted-actions_test.sh
 
   # --- required_status_checks 집계 (SPEC-INFRA-CICD-002 M3, REQ-014) ---
   # 4개 레포 main-protection 룰셋의 required_status_checks가 이 컨텍스트를 감시한다.
