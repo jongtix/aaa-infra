@@ -937,3 +937,52 @@ tests:
         groupname: victorialogs-liveness
         alertname: VictorialogsDown
         exp_alerts: []
+
+  # ===========================================================================
+  # analyzer-liveness 룰 유닛테스트 (2026-12-09 25시간 무감지 다운 재발 방지)
+  # ===========================================================================
+  # T1. up==0 지속 → 5m for 충족 후 발화.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="analyzer"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: analyzer-liveness
+        alertname: AnalyzerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: analyzer
+              job: analyzer
+              tier: TICKET
+            exp_annotations:
+              summary: "analyzer 스크랩 실패(다운) — 5분 연속"
+              description: "VictoriaMetrics가 analyzer /metrics 스크랩에 5분 연속 실패. 추론·학습 잡·정체 감지가 모두 멈춘 상태. 게이트 무관 발화."
+              action: "ssh nas-ugreen \"docker ps -a | grep analyzer\" → 컨테이너 상태·종료 코드 확인. Exited면 \"docker logs aaa-analyzer\" 확인 후 \"docker start aaa-analyzer\""
+
+  # T2. up==1(정상) → 미발화.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="analyzer"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: analyzer-liveness
+        alertname: AnalyzerDown
+        exp_alerts: []
+
+  # T3. 3분 다운 후 복구(배포 재생성 수준의 순단) → 미발화.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="analyzer"}'
+        values: '0+0x5 1+0x14'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: analyzer-liveness
+        alertname: AnalyzerDown
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: analyzer-liveness
+        alertname: AnalyzerDown
+        exp_alerts: []
