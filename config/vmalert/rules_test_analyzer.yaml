@@ -1,6 +1,7 @@
 # =============================================================================
 # vmalert 룰 유닛테스트 — analyzer 학습 게이트 관측(빠른 계열)
 # SPEC-ANALYZER-TRAIN-GATE-001 REQ-ATG-014 (b)(c)
+# SPEC-ANALYZER-TRAIN-RECOVERY-001 REQ-ATR-023/024 (d) — AC-ATR-023·024
 # =============================================================================
 # 실행(전체): ./run-unittests.sh          — 파일별 docker 병렬 실행(권장)
 #   또는: vmalert-tool unittest --files='/rules/rules_test_*.yaml'  (순차, CWD=config/vmalert 마운트)
@@ -10,7 +11,7 @@
 #
 # (a) AnalyzerTrainingWeeklySilent(8일 window)는 increase()가 실측 8일 창을 요구해
 #   느린 계열이므로 rules_test_analyzer_slow.yaml로 분리했다(watermark_slow와 동일 관례).
-#   이 파일은 (b)(c) — 둘 다 increase(...[1h]) 패턴으로 30s 그리드에서도 저렴하다
+#   이 파일은 (b)(c)(d) — 모두 increase(...[1h]) 패턴으로 30s 그리드에서도 저렴하다
 #   (collector-silent-drops/finra-ticker-reuse-skip 관례 그대로 재사용).
 # [REQ-WM-025 관례 계승] 모든 alert에 tier(PAGE|TICKET) 라벨이 부여되므로 exp_labels에
 #   tier를 명시한다(누락 시 vmalert-tool이 라벨 불일치로 FAILED 처리).
@@ -80,6 +81,137 @@ tests:
       - eval_time: 330s
         groupname: analyzer-training-automation
         alertname: AnalyzerTrainingRunFailed
+        exp_alerts: []
+
+  # TI-ATR-FAIL-004. [발화, AC-ATR-024] 일일 정체 스캔 실패(stage=staleness_scan, outcome=failure)는
+  #   회수·재시도 경로와 무관하게 기존대로 AnalyzerTrainingRunFailed를 발화한다.
+  - interval: 30s
+    input_series:
+      - series: 'aaa_analyzer_training_run_total{stage="staleness_scan",outcome="failure"}'
+        values: '0+0x10 1+0x5'
+    alert_rule_test:
+      - eval_time: 330s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRunFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: analyzer
+              tier: TICKET
+              notify: fire_only
+              stage: staleness_scan
+              outcome: failure
+            exp_annotations:
+              summary: "analyzer 학습 실행 실패 — staleness_scan"
+              description: "최근 1시간 내 학습 실행 또는 상시 게이트가 staleness_scan 단계에서 실패로 종료됨(metrics.record_failure 발행)."
+              action: "docker logs aaa-analyzer → staleness_scan 단계 오류(SSH 연결·타임아웃·게이트 파싱 등) 확인"
+
+  # ===========================================================================
+  # 룰 (d): analyzer-training-automation — AnalyzerTrainingRecovered
+  # SPEC-ANALYZER-TRAIN-RECOVERY-001 REQ-ATR-023/024, design.md §12
+  #   중간 실패 = outcome="retry_scheduled"(알림 없음), 최종 실패 = outcome="failure"(RunFailed),
+  #   회수·재시도를 거친 최종 성공 = stage="recovery", outcome="recovered"(Recovered).
+  # ===========================================================================
+
+  # TI-ATR-REC-001. [발화] recovered 1h 내 증가 → 발화, stage/outcome 라벨 전파.
+  - interval: 30s
+    input_series:
+      - series: 'aaa_analyzer_training_run_total{stage="recovery",outcome="recovered"}'
+        values: '0+0x10 1+0x5'
+    alert_rule_test:
+      - eval_time: 330s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRecovered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: analyzer
+              tier: TICKET
+              notify: fire_only
+              stage: recovery
+              outcome: recovered
+            exp_annotations:
+              summary: "analyzer 학습 회수·재시도 후 성공"
+              description: "최근 1시간 내 실패했거나 analyzer 재시작으로 끊겼던 학습 실행이 회수·재시도를 거쳐 최종 성공함 — 중간 실패는 따로 통지하지 않는다."
+              action: "docker logs aaa-analyzer → run_id·attempt 필드로 회수·재시도 경위 확인(조치 불필요)"
+
+  # TI-ATR-REC-002. [무발화] 첫 시도 성공(stage=success)만 증가 → 미발화.
+  - interval: 30s
+    input_series:
+      - series: 'aaa_analyzer_training_run_total{stage="success",outcome="success"}'
+        values: '0+0x10 1+0x5'
+    alert_rule_test:
+      - eval_time: 330s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRecovered
+        exp_alerts: []
+
+  # TI-ATR-REC-003. [AC-ATR-023 (a)] 중간 실패 2회(retry_scheduled) 뒤 회수 성공 1회 →
+  #   RunFailed 미발화, Recovered 1건 발화. 중간 실패만 있는 시점(180s)에도 RunFailed 미발화.
+  - interval: 30s
+    input_series:
+      - series: 'aaa_analyzer_training_run_total{stage="training",outcome="retry_scheduled"}'
+        values: '0+0x4 1+0x4 2+0x20'
+      - series: 'aaa_analyzer_training_run_total{stage="success",outcome="success"}'
+        values: '0+0x14 1+0x14'
+      - series: 'aaa_analyzer_training_run_total{stage="recovery",outcome="recovered"}'
+        values: '0+0x14 1+0x14'
+    alert_rule_test:
+      - eval_time: 180s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRunFailed
+        exp_alerts: []
+      - eval_time: 600s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRunFailed
+        exp_alerts: []
+      - eval_time: 600s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRecovered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: analyzer
+              tier: TICKET
+              notify: fire_only
+              stage: recovery
+              outcome: recovered
+            exp_annotations:
+              summary: "analyzer 학습 회수·재시도 후 성공"
+              description: "최근 1시간 내 실패했거나 analyzer 재시작으로 끊겼던 학습 실행이 회수·재시도를 거쳐 최종 성공함 — 중간 실패는 따로 통지하지 않는다."
+              action: "docker logs aaa-analyzer → run_id·attempt 필드로 회수·재시도 경위 확인(조치 불필요)"
+
+  # TI-ATR-REC-004. [AC-ATR-023 (b)] 중간 실패 3회(retry_scheduled) 뒤 최종 실패 1회 →
+  #   RunFailed는 최종 실패 시계열 1건에 대해서만 발화, Recovered 미발화.
+  - interval: 30s
+    input_series:
+      - series: 'aaa_analyzer_training_run_total{stage="training",outcome="retry_scheduled"}'
+        values: '0+0x4 1+0x4 2+0x4 3+0x20'
+      - series: 'aaa_analyzer_training_run_total{stage="training",outcome="failure"}'
+        values: '0+0x19 1+0x10'
+    alert_rule_test:
+      - eval_time: 420s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRunFailed
+        exp_alerts: []
+      - eval_time: 750s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRunFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: analyzer
+              tier: TICKET
+              notify: fire_only
+              stage: training
+              outcome: failure
+            exp_annotations:
+              summary: "analyzer 학습 실행 실패 — training"
+              description: "최근 1시간 내 학습 실행 또는 상시 게이트가 training 단계에서 실패로 종료됨(metrics.record_failure 발행)."
+              action: "docker logs aaa-analyzer → training 단계 오류(SSH 연결·타임아웃·게이트 파싱 등) 확인"
+      - eval_time: 750s
+        groupname: analyzer-training-automation
+        alertname: AnalyzerTrainingRecovered
         exp_alerts: []
 
   # ===========================================================================
