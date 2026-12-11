@@ -266,7 +266,7 @@
 
 | 데이터 | 수집 방식 | 주기 / 비고 |
 |--------|-----------|-------------|
-| OHLCV (일봉) | REST | 장 마감 후 1회 |
+| OHLCV (일봉) | REST | KRX 애프터마켓 종료(20:00) 후 평일 21:00 KST 1회 — 주3 참조 |
 | 실시간 체결 | WebSocket (`H0STCNT0`) | 틱 → Redis Streams 발행 (타이밍 평가용) |
 | 실시간 호가 | WebSocket (`H0STASP0`) | 틱 → Redis Streams 발행 (타이밍 평가용) |
 | 프로그램매매 | REST | 일별 배치. 투자자별 매매동향과 중복도 높아 WebSocket 제외 |
@@ -284,6 +284,12 @@
 > **주1 (지수 OHLCV는 U 전용 API로만 수집 — SPEC-COLLECTOR-BATCH-003 실측 2026-06-14)**: 지수(KOSPI/KOSDAQ 종합 등) OHLCV는 **U 전용 API `inquire-daily-indexchartprice`(TR `FHKUP03500100`, `FID_COND_MRKT_DIV_CODE=U`)** 로 수집한다. 주식 일봉 API `inquire-daily-itemchartprice`(TR `FHKST03010100`, `FID_COND_MRKT_DIV_CODE=J`)는 지수코드에 대해 `rt_cd=0`(정상처리)이지만 **`output2`가 빈 배열(0건)** 을 반환하므로 지수 수집에 사용할 수 없다. 실호출 확인: 코드 `0001` → J API 0건 / U API 9건(예: `20260612` 종가 8123.62); 대조군 주식 `005930` → J API 9건(주식은 J 정상). 코스피 종합=`0001`, 코스닥 종합=`1001`(KIS 업종코드표).
 >
 > **주2 (per-stock 일봉/수급 배치 대상은 asset_type IN (STOCK, ETF)로 한정 — SPEC-COLLECTOR-BATCH-003 실측)**: per-stock 일봉/수급 배치(`daily_ohlcv`·`investor_trend`·`short_sale_domestic`·`credit_balance`)의 수집 대상은 `asset_type IN (STOCK, ETF)`로 한정한다. `asset_type=INDEX` 종목은 watchlist sync가 `stocks`에 이미 등록(시장축 종목)하나, per-stock 배치가 이를 J API로 호출하면 빈 응답만 받아 rate-limit을 낭비하고 0건이 저장된다. 따라서 INDEX 종목은 per-stock 배치 대상에서 제외하고, 지수 OHLCV는 U 전용 경로(시장축 배치)로 수집한다.
+>
+> **주3 (KRX 애프터마켓 편입과 거래량 정의 — SPEC-COLLECTOR-AFTERMKT-001, [ADR-036](ADR/ADR-036-krx-after-market-daily-chain.md))**: 일봉 → 투자자 매매동향 → 공매도 체인은 평일 21:00 KST에 실행하고, 애프터마켓 영향이 없는 신용잔고는 19:00 KST에 따로 수집한다. `daily_ohlcv.volume`은 KRX 단독 거래량으로, 정규장과 KRX 애프터마켓(16:00~20:00)을 포함하고 NXT는 제외한다(`FID_COND_MRKT_DIV_CODE=J`). `UN`(통합)은 거래량뿐 아니라 가격도 `J`와 다르므로, 거래량 정의 변경은 시장 코드 교체만으로 끝나지 않는다.
+>
+> UN 전환 미추진 (SPEC-COLLECTOR-VOLUN-001 rejected 2026-12-09)
+>
+> T0R(T+0 예비치 소급 정정) 배치는 매일 4,229행을 KIS 현재 값으로 다시 덮어쓰고 있어 제거한다.
 
 ### 3.3 KIS API 해외 수집 상세
 
@@ -431,9 +437,9 @@
 
 | 항목 | 정책 |
 |------|------|
-| 수집 방식 | 정규장 배치에 포함하여 수집 |
+| 수집 방식 | 정규장 배치에 포함하여 수집. KRX 애프터마켓(16:00~20:00) 거래는 `J` 일봉에 포함되며, 일봉 체인은 종료 후 평일 21:00 KST에 실행 |
 | ML 추론 | 시간외 전용 신호 생성 안 함 |
-| 피처 활용 | 시간외 거래량을 수급 피처로 활용 |
+| 피처 활용 | 시간외 거래량을 수급 피처로 활용. 애프터마켓 거래량은 별도 항목 없이 일봉 거래량에 합산 |
 
 **시간외 이벤트 알림 (미국 Pre/After-Hours 전용)**
 
@@ -1506,7 +1512,7 @@ confidence = Φ(|score_ens| / σ)    # P(실현 수익률의 부호 == score의 
 | Confirm | KIS API 체결 성공 | `reserved` 감소 + `confirmed` 증가 (체결 금액만큼) |
 | Cancel | KIS API 실패 또는 미체결 | `reserved` 감소 (예약 해제) |
 
-- 일일 한도 리셋 시점: 시장 개장 기준 (한국 09:00 KST, 미국 22:30 KST). 자정 리셋 시 한도 2배 우회 가능하므로 개장 기준 적용
+- 일일 한도 리셋 시점: 시장 개장 기준 (한국 09:00 KST, 미국 서머타임 기간 22:30 KST·해제 기간 23:30 KST). 자정 리셋 시 한도 2배 우회 가능하므로 개장 기준 적용
 - 한도 초과 시: 주문 거부 + 사용자 알림
 - 모든 한도는 환경 변수로 관리하며, 기본값을 보수적으로 설정
 - Cancel 실패 안전망: Cancel Lua 호출 실패 시 로그 기록 + 시스템 채널 알림. 한도 키 TTL(다음 개장 시각)에 의해 자연 리셋되므로 영구 누수 없음
