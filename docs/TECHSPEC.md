@@ -50,7 +50,7 @@
               ┌──────────────────┼──────────────────┐
               ▼                  ▼                   ▼
        ┌────────────┐    ┌──────────────┐    ┌────────────┐
-       │  MySQL 8.4 │    │  Redis 8.6   │    │  외부 API  │
+       │  MySQL 8.4 │    │  Redis 8.12  │    │  외부 API  │
        │  (단일 DB) │    │(Streams+캐시)│    │  KIS/FRED/ │
        └────────────┘    └──────────────┘    │  DART 등   │
                                              └────────────┘
@@ -174,7 +174,7 @@
 | 구성 요소 | 버전 | 용도 |
 |-----------|------|------|
 | MySQL | 8.4 LTS | 주 데이터 저장소 |
-| Redis | 8.6 | Streams (서비스 간 통신) + 캐싱 + 카운터 |
+| Redis | 8.12 | Streams (서비스 간 통신) + 캐싱 + 카운터 |
 | Docker Compose | - | 컨테이너 오케스트레이션 |
 
 ### 2.3 공통 규칙
@@ -1596,7 +1596,10 @@ GitHub Actions UI — 성공/실패 즉시 확인
 **의존성 자동 업데이트 (Dependabot)**:
 - 레포별 `.github/dependabot.yml` 개별 설정 (5개 독립 레포)
 - 에코시스템: aaa-infra(`docker-compose` + `github-actions`), Java 서비스(`gradle`), aaa-analyzer(`uv`)
-- 스케줄: `weekly`, 전 레포 매주 월요일 16:00 KST 통일 (일괄 검토, ADR-005 2026-07-17 개정)
+- 스케줄: `weekly`, 4개 레포 모든 에코시스템 매주 토요일 04:10 KST 통일 (일괄 검토, ADR-005 2026-12 개정)
+- 커밋 접두어(서비스 레포): aaa-collector·aaa-notifier `gradle`·`docker` = `fix(deps)`(patch 릴리스), aaa-analyzer `uv`·`docker` = `🐛 fix(deps)`, 서비스 3곳 `github-actions` = `chore(ci)`(릴리스 없음). aaa-infra는 접두어를 지정하지 않는다(릴리스 없는 레포)
+- aaa-infra 자동 병합: 메이저가 아닌 업데이트는 GitHub App(`aaa-ci-release-bot`) 설치 토큰으로 병합한다. 병합이 main push를 일으켜 CI → Deploy가 이어진다. 이 App은 `main-protection` 룰셋의 bypass actor(`always`)이며, 2026-12-02 시험에서 `status-check` 실패 시 병합되지 않음을 관측했다. 토큰 발급이 실패하면 job이 실패하고 `GITHUB_TOKEN`으로 대체하지 않는다. 서비스 레포 3곳은 `GITHUB_TOKEN` 병합을 유지한다(App 토큰이면 병합마다 즉시 릴리스·재시작)
+- 서비스 레포 주간 정기 릴리스: `release.yml`의 `schedule`이 금 22:10 ~ 토 17:10 KST 매시 :10에 발화하고(UTC cron `10 13-23 * * 5`, `10 0-8 * * 6`), 실행 시점의 실제 시각이 토 10:45~13:30 또는 14:15~17:30(KST)일 때만 릴리스한다(그 밖이면 태그 없이 성공 종료, 로그에 `proceed=true|false`). 창은 collector 토요일 작업이 없는 구간과 파이프라인 소요(release 9분·docker 4분·deploy 약 1분)에서 도출했다. GitHub `schedule`은 지연·누락될 수 있어(aaa-infra `cve-scan` 8주 연속 6.7~12.7시간 지연, 2026-12-05 정기 릴리스는 예정 20회 중 레포당 4회 발화) 창 안 발화가 없는 주는 다음 정기·수동·push 실행의 릴리스로 이월된다. 상세: ADR-005 §1
 - Dependabot Security Updates: 즉시 활성화 (CVE 감지 시 자동 PR)
 - 역할 분담: GitHub Actions Deploy = GHCR 빌드 앱 서비스 자동 배포, Dependabot = 인프라 이미지 + 라이브러리 의존성 PR 관리
 - ignore 정책 (`docker-compose` 에코시스템):
@@ -1631,7 +1634,7 @@ Repository Secrets:
 | aaa-notifier | GHCR | - |
 | aaa-trader | GHCR | - |
 | mysql | Docker Hub (mysql:8.4) | 3306 |
-| redis | Docker Hub (redis:8.6) | 6379 |
+| redis | Docker Hub (redis:8.12) | 6379 |
 
 **Docker 네트워크**:
 - `aaa-network` 네트워크: MySQL, Redis, 전체 애플리케이션 서비스 (collector, analyzer, notifier, trader)
