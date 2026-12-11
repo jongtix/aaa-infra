@@ -1471,9 +1471,13 @@ groups:
   # 프로덕션 관측. 메트릭 노출명은 analyzer 소스 실측(orchestration/metrics.py) —
   # 추론 금지:
   #   aaa_analyzer_training_run_total{stage,outcome}   (counter,
-  #     stage="wol|ssh|training|timeout|success|promotion_gate",
-  #     outcome="success|held-back|failure". record_success()는 promoted든
-  #     held-back이든 매번 이 카운터를 증분한다 — outcome 무관 항상 증분.)
+  #     stage="wol|ssh|training|timeout|success|promotion_gate|monthly_tuning|
+  #            staleness_scan|run_record|retry_deadline|blocked_deadline|recovery",
+  #     outcome="success|held-back|failure|retry_scheduled|recovered". record_success()는 promoted든
+  #     held-back이든 매번 이 카운터를 증분한다 — outcome 무관 항상 증분.
+  #     SPEC-ANALYZER-TRAIN-RECOVERY-001 design.md §12: 재시도가 남은 중간 실패는
+  #     outcome="retry_scheduled"(알림 없음), 최종 실패만 outcome="failure",
+  #     회수·재시도를 거친 최종 성공은 stage="recovery", outcome="recovered".)
   #   aaa_analyzer_training_run_last_success_timestamp_seconds{market,horizon,algorithm}
   #     (gauge, outcome="success"일 때만 갱신)
   #
@@ -1505,8 +1509,10 @@ groups:
           description: "상시 게이트·주간 재학습 실행 카운터(aaa_analyzer_training_run_total)가 8일(주간 케이던스 7일 + 여유 1일) 동안 한 번도 증가하지 않음 — 일요일 01:00 KST cron 미발화 또는 컨테이너 기동 실패 의심."
           action: "docker logs aaa-analyzer → 일요일 01:00 KST 주간 재학습 잡 실행 로그·G-1 fail-fast 기동 오류 확인"
 
-      # (b) 실행·게이트 실패 — outcome=failure 증가(stage=wol|ssh|training|timeout|promotion_gate 전부 포함,
-      #     E-1 게이트 실패는 stage="promotion_gate"로 이 룰에 수렴).
+      # (b) 실행·게이트 실패 — outcome=failure 증가(failure를 내는 stage 전부 포함,
+      #     E-1 게이트 실패는 stage="promotion_gate", 일일 정체 스캔 실패는 stage="staleness_scan"으로
+      #     이 룰에 수렴). SPEC-ANALYZER-TRAIN-RECOVERY-001 이후 학습 경로는 최종 실패에만 failure를
+      #     쓰고 중간 실패는 retry_scheduled로 남기므로 이 룰에 잡히지 않는다(식은 그대로).
       - alert: AnalyzerTrainingRunFailed
         expr: increase(aaa_analyzer_training_run_total{outcome="failure"}[1h]) > 0
         for: 0m
@@ -1533,6 +1539,23 @@ groups:
           summary: "analyzer 챌린저 보류 — 챔피언 유지"
           description: "최근 1시간 내 챌린저 모델이 챔피언을 능가하지 못해 보류(held-back) 처리됨 — 정상 동작, 기존 챔피언이 계속 서빙 중."
           action: "docker logs aaa-analyzer → 보류된 (market,horizon,algorithm) 조합 및 rank_ic 비교값 확인"
+
+      # (d) 회수·재시도 후 최종 성공 통지 — SPEC-ANALYZER-TRAIN-RECOVERY-001 REQ-ATR-024, design.md §12.
+      #     analyzer 재시작 뒤 회수했거나 재시도로 끝내 성공한 논리 실행마다 stage="recovery",
+      #     outcome="recovered"가 정확히 1회 증가한다. 정보성 FYI(중간 실패는 통지하지 않으므로
+      #     실패가 있었다는 사실은 이 통지로만 드러난다).
+      - alert: AnalyzerTrainingRecovered
+        expr: increase(aaa_analyzer_training_run_total{outcome="recovered"}[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: analyzer
+          tier: TICKET
+          notify: fire_only
+        annotations:
+          summary: "analyzer 학습 회수·재시도 후 성공"
+          description: "최근 1시간 내 실패했거나 analyzer 재시작으로 끊겼던 학습 실행이 회수·재시도를 거쳐 최종 성공함 — 중간 실패는 따로 통지하지 않는다."
+          action: "docker logs aaa-analyzer → run_id·attempt 필드로 회수·재시도 경위 확인(조치 불필요)"
 
   # ---------------------------------------------------------------------------
   # analyzer-model-staleness — SPEC-ANALYZER-TRAIN-STALENESS-001 REQ-ATD-011
