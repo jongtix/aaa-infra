@@ -41,6 +41,17 @@ Dependabot이 토요일 새벽에 병합한 변경은 `GITHUB_TOKEN` 병합이�
 - 창의 도출 근거: aaa-collector 토요일 로그(2026-11-21, 11-28)에서 작업이 없는 구간이 10:34~14:00과 14:01~18:00이다. 파이프라인(release → docker → deploy)의 최근 성공 5회 최댓값은 release 9분, docker 4분, deploy 보통 약 1분이다. 재시작이 앞선 작업이 끝난 뒤 10분 이상 지나서 시작하고 다음 작업 30분 전에 끝나도록 창을 잡았다.
 - `schedule` 지연: GitHub `schedule`은 예정 시각에 시작된다고 믿을 수 없다. aaa-infra `cve-scan`은 2026-10-12부터 8주 연속 6.7~12.7시간 지연됐고, 정기 릴리스의 첫 관측 주(2026-12-05)에는 예정 20회 중 레포당 4회만 발화했다. 그래서 매시 발화 + 시점 판정 방식을 쓴다. 창 안에서 한 번도 발화하지 않은 주는 다음 정기 실행·수동 실행·push 실행의 릴리스로 이월되고, 병합된 변경이 사라지지는 않는다.
 
+#### 병합된 Dependabot 브랜치 정리
+
+서비스 레포 3곳은 `GITHUB_TOKEN`으로 병합하는데, 병합이 끝난 `dependabot/` 브랜치가 일부 남는다. 4개 레포 모두 저장소 설정 `delete_branch_on_merge`는 켜져 있다.
+
+- 측정(2026-12-10): Dependabot PR 병합 100건의 이벤트를 집계했다. `GITHUB_TOKEN` 병합 90건 중 `github-actions[bot]`이 브랜치를 지운 것은 0건이었고, Dependabot이 스스로 지운 68건(병합 약 9초 뒤)을 빼면 22건(약 24%)이 남았다. 그 22건은 2026-12-10에 수동으로 지웠다.
+- 가설: `GITHUB_TOKEN`으로 병합하면 GitHub 기본 기능(delete-on-merge)이 동작하지 않는다. 0/90 관측과 커뮤니티 보고, 이전 조사에 기반한 가설이며 GitHub 공식 문서에는 적혀 있지 않다. 남는 22건이 Dependabot 자체 정리가 일어나지 않은 경우인 이유는 알 수 없다.
+- 대응: `.github/workflows/delete-merged-branch.yml`(이름 `Delete Merged Dependabot Branches`)을 4개 레포에 같은 파일로 두고, 매주 토요일 06:10 KST(금 21:10 UTC)에 실행한다. 트리거는 `schedule`과 `workflow_dispatch`뿐이며 수동 실행의 기본값은 판정만 하는 `dry_run=true`다. `GITHUB_TOKEN` 이벤트는 새 워크플로를 시작하지 않아 `pull_request: closed` 트리거는 쓰지 않았다.
+- 삭제 조건: `dependabot/` 접두어 브랜치 중 다음을 모두 만족하는 것만 지운다. (a) 같은 레포에 그 브랜치를 head로 하는 병합 PR이 있다, (b) 브랜치 끝 SHA가 그 PR의 head SHA와 같다, (c) 그 브랜치를 base로 하는 열린 PR이 없다, (d) 그 브랜치를 head로 하는 열린 PR이 없다, (e) 병합 PR 작성자가 `dependabot[bot]`이다. 병합 토큰과 `dependabot-auto-merge.yml`은 바꾸지 않는다.
+- aaa-infra 사본: aaa-infra는 App 토큰으로 병합하며 첫 병합(#220)은 기본 기능으로 삭제됐다(관측 1건). 그래서 aaa-infra의 사본은 안전망이다.
+- 릴리스·배포: 이 워크플로의 반영과 실행은 서비스 레포에서 새 릴리스를 만들지 않고 aaa-infra에서 서비스를 재생성하지 않는다. 상세: SPEC-INFRA-CICD-005
+
 ### 2. semantic-release — 커밋 기반 자동 버저닝
 
 커밋 메시지에서 SemVer를 자동 결정한다: `feat` → minor, `fix`/`perf` → patch, `!` → major. `revert` → patch는 기본 fallback 규칙으로 적용된다. 커스텀 `releaseRules`는 기본 규칙을 대체하지 않고 우선 평가되며, 매칭되지 않으면 기본 규칙이 fallback으로 적용된다.
