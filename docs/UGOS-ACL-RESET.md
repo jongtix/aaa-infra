@@ -28,9 +28,17 @@ docker compose up -d
 ```
 
 `logs/mysql`, `logs/redis`, `logs/aaa-collector`, `logs/aaa-analyzer`,
-`logs/aaa-notifier`, `data/alertmanager`, `data/vector`를 하위 파일까지
-재귀로 `chown` + `chmod`(디렉토리 750 / 파일 640) 리셋한다. `data/mysql`,
-`data/redis`는 대상에서 제외된다.
+`logs/aaa-notifier`, `data/alertmanager`, `data/vector`(이상 HDD)와
+`data/analyzer`(SSD, analyzer 실행 기록)를 하위 파일까지
+재귀로 `chown` + `chmod`(디렉토리 750 / 파일 640) 리셋한다. 예외로
+`logs/aaa-analyzer`는 트레이너 SMB 계정이 함께 쓰므로 2770/660으로 리셋한다.
+`data/mysql`, `data/redis`는 대상에서 제외된다.
+
+`data/analyzer`(SPEC-ANALYZER-TRAIN-RECOVERY-001)는 DB 파일이 아니고 ACL 재적용
+여부를 실측한 적도 없다. NAS에 등록되지 않은 UID 1005가 ACL 재적용으로 막힌
+전례(#118·#148)에 대비해 대상에 넣었다. 이 디렉토리를 쓰지 못하면 analyzer는
+학습 회수·재시도를 하지 않고 `AnalyzerTrainingRunFailed`(stage=`run_record`)로
+알린다.
 
 ## 재발 방지 — 부팅 시 자동 실행
 

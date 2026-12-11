@@ -168,6 +168,9 @@ if [[ "$RESET_ACL_ONLY" == true ]]; then
         "${ANALYZER_UID}:${ANALYZER_UID}:${AAA_HDD_BASE}/logs/aaa-analyzer"
         "${NOTIFIER_UID}:${NOTIFIER_UID}:${AAA_HDD_BASE}/logs/aaa-notifier"
         "${AM_UID}:${AM_UID}:${AAA_HDD_BASE}/data/alertmanager"
+        # SPEC-ANALYZER-TRAIN-RECOVERY-001: analyzer 실행 기록(SSD). DB 파일이 아니고 ACL
+        # 재적용 여부도 실측한 적 없어, 미등록 UID(1005)가 막힌 전례(#118·#148)에 대비해 넣는다.
+        "${ANALYZER_UID}:${ANALYZER_UID}:${AAA_SSD_BASE}/data/analyzer"
     )
 
     for target in "${reset_targets[@]}"; do
@@ -214,6 +217,8 @@ dirs=(
     "${AAA_SSD_BASE}/secrets"
     "${AAA_SSD_BASE}/data/mysql"
     "${AAA_SSD_BASE}/data/redis"
+    # analyzer 실행 기록(SPEC-ANALYZER-TRAIN-RECOVERY-001) — 작고 쓰기 지연에 민감해 SSD
+    "${AAA_SSD_BASE}/data/analyzer"
     "${AAA_SSD_BASE}/config"
     "${AAA_SSD_BASE}/config/mysql"
     "${AAA_SSD_BASE}/config/mysql/initdb.d"
@@ -286,6 +291,19 @@ for dir in "${chown_analyzer_dirs[@]}"; do
     chown $ANALYZER_UID:$ANALYZER_UID "$dir"
     chmod 2770 "$dir"
     info "  chown $ANALYZER_UID:$ANALYZER_UID + chmod 2770 $dir"
+done
+
+# SPEC-ANALYZER-TRAIN-RECOVERY-001: analyzer 실행 기록 디렉토리. analyzer만 쓰므로
+# 위 로그 디렉토리(2770, 트레이너 SMB 계정 공유)와 달리 다른 서비스와 같은 750을 쓴다 —
+# chown_analyzer_dirs 루프에 넣으면 2770이 적용되므로 따로 처리한다.
+chown_analyzer_data_dirs=(
+    "${AAA_SSD_BASE}/data/analyzer"
+)
+
+for dir in "${chown_analyzer_data_dirs[@]}"; do
+    chown $ANALYZER_UID:$ANALYZER_UID "$dir"
+    chmod 750 "$dir"
+    info "  chown $ANALYZER_UID:$ANALYZER_UID + chmod 750 $dir"
 done
 
 # SPEC-ANALYZER-TRAIN-STALENESS-001 REQ-ATD-004: 활성 모델 디렉토리(REQ-ATD-002
