@@ -12,15 +12,16 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 
-# 의도적 미커버(2026-07-30 기준): W2 신선도 자매 룰 — 동일 표현식 패턴을
+# 의도적 미커버(2026-07-30 기준, 2026-12-10 갱신): W2 신선도 자매 룰 — 동일 표현식 패턴을
 # StaleDomesticDaily/StaleInvestorTrend/StaleDisclosures/StaleVix 테스트가 대표 커버.
 # CollectorWatermarkFreshnessStaleUsdKrw는 2026-07-30 batch_last_load_seconds 기준으로
 # 재배선되며 전용 테스트(TI-WM-FR-004b~d)가 생겨 목록에서 제외.
+# CollectorWatermarkFreshnessStaleShortSaleDomestic은 2026-12-10 SPEC-COLLECTOR-AFTERMKT-001(T-006)에서
+# for를 4h→30m으로 줄이며 전용 테스트(TI-WM-FR-015~017)가 생겨 목록에서 제외.
 ALLOW_UNCOVERED="
 CollectorWatermarkFreshnessStaleExtendedHoursAfter
 CollectorWatermarkFreshnessStaleExtendedHoursPre
 CollectorWatermarkFreshnessStaleOverseasDaily
-CollectorWatermarkFreshnessStaleShortSaleDomestic
 "
 
 rules=$(awk '/^[[:space:]]*- alert:/ {print $NF}' rules.yml | sort -u)
