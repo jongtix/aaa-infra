@@ -170,12 +170,21 @@ services:
     # 소비 지점). 값 자체는 기존 tmpfs `/tmp` 마운트(아래) 하위 경로라
     # 컨테이너 재시작마다 초기화된다 — 이전 실행의 잔존 pid 파일이 누적·
     # 오염되는 것을 방지한다(design.md §2.4). 신규 볼륨을 추가하지 않는다.
+    # SPEC-ANALYZER-TRAIN-RECOVERY-001 REQ-ATR-001: 실행 기록 디렉토리(아래 쓰기 볼륨의
+    # 컨테이너 경로). 컨테이너 경로는 compose가 정하므로 .env.analyzer가 아니라 여기서 주입한다.
     environment:
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-multiproc
+      - TRAIN_AUTOMATION_RUN_RECORD_DIR=/var/lib/aaa-analyzer
     expose:
       - "8000"
     volumes:
       - ${AAA_HDD_BASE}/logs/aaa-analyzer:/var/log/aaa-analyzer
+      # SPEC-ANALYZER-TRAIN-RECOVERY-001 design.md §9: 학습 실행 기록(analyzer 재시작 뒤 회수·재시도
+      # 판단 근거) 쓰기 볼륨. read_only 루트·tmpfs /tmp는 재시작 시 사라지므로 별도 바인드가 필요하다.
+      # 호스트 디렉토리는 init-nas.sh가 1005:1005 / 750으로 먼저 만들어 둬야 한다 — 없으면 Docker가
+      # root 소유로 만들어 analyzer(UID 1005)가 쓰지 못하고, analyzer는 회수·재시도 없이
+      # stage="run_record" 실패만 알린다.
+      - ${AAA_SSD_BASE}/data/analyzer:/var/lib/aaa-analyzer
       # SPEC-ANALYZER-TRAIN-STALENESS-001 REQ-ATD-002: 일일 정체 감지 콜백
       # (detect_stale_models())이 컨테이너 안에서 직접 rglob 스캔하는 활성 모델
       # 디렉토리 — analyzer는 여기서 읽기만 한다(:ro). container_models_root
