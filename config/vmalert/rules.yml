@@ -1480,25 +1480,29 @@ groups:
   #     회수·재시도를 거친 최종 성공은 stage="recovery", outcome="recovered".)
   #   aaa_analyzer_training_run_last_success_timestamp_seconds{market,horizon,algorithm}
   #     (gauge, outcome="success"일 때만 갱신)
+  #   aaa_analyzer_training_run_last_completed_timestamp_seconds{market}
+  #     (gauge, outcome="success"·"held-back" 모두 갱신. 월간 실행은 market="all")
   #
-  # [구현 재량, plan.md M6 (a)] "무음 실패"는 last_success_timestamp 게이지가 아니라
-  #   run_total 카운터(라벨 무관 합산)의 8일간 무증분/부재로 판정한다. record_success()의
-  #   own docstring이 명시하듯 held-back 조합은 "마지막 성공"을 갱신할 근거가 없어
-  #   last_success_timestamp가 여러 주 정체되는 것이 정상 설계다(챔피언이 계속 이기는
-  #   정상 상태) — 이 게이지로 무음실패를 판정하면 정상 held-back 연속이 거짓양성을
-  #   유발한다. 반면 run_total은 promoted/held-back 어느 쪽이든 조합마다 매주 증분되므로
-  #   "주간 잡이 실제로 실행돼 verdict까지 도달했는가"의 올바른 대리 신호다.
+  # [무음 실패 판정, aaa-infra#229] "무음 실패"는 시장별 last_completed_timestamp 게이지의
+  #   경과 시간(또는 부재)으로 판정한다. 이 게이지는 promoted/held-back 어느 쪽이든 verdict까지
+  #   도달하면 갱신되므로 "주간 잡이 실제로 실행돼 verdict까지 도달했는가"의 신호다.
+  #   - last_success_timestamp는 쓰지 않는다: held-back 조합은 갱신되지 않아 챔피언이 계속
+  #     이기는 정상 상태에서 거짓양성이 난다.
+  #   - run_total 증가량도 쓰지 않는다: analyzer 재시작으로 multiprocess 카운터가 지워지고 다음
+  #     주간 실행이 같은 값(예: 5 → 공백 → 5)으로 되돌려 놓으면 증가량 0으로 읽힌다(#229).
+  #   - market="all"(월간 실행)은 제외한다: 주간 잡이 멈춰도 월간 실행이 신호를 가린다.
   # 8일 = 주간 케이던스(REQ-ATG-001, 일요일 01:00 KST) 7일 + 여유 1일.
+  # [30d] = 재시작으로 시계열이 끊겨도 마지막 완료 시각을 되짚는 조회 창.
   # ---------------------------------------------------------------------------
   - name: analyzer-training-automation
     interval: 30s
     rules:
-      # (a) 주간 무음 실패 — 8일간 run_total 무증분(경과) 또는 메트릭 자체 부재(absent).
+      # (a) 주간 무음 실패 — 마지막 완료 시각 8일 초과 경과 또는 30일간 메트릭 부재(absent).
       - alert: AnalyzerTrainingWeeklySilent
         expr: |
-          (sum(increase(aaa_analyzer_training_run_total[8d])) == 0)
+          (time() - max(last_over_time(aaa_analyzer_training_run_last_completed_timestamp_seconds{market!="all"}[30d])) > 8 * 86400)
           or
-          absent_over_time(aaa_analyzer_training_run_total[8d])
+          absent_over_time(aaa_analyzer_training_run_last_completed_timestamp_seconds{market!="all"}[30d])
         for: 0m
         labels:
           severity: warning
@@ -1506,7 +1510,7 @@ groups:
           tier: TICKET
         annotations:
           summary: "analyzer 주간 학습 잡 무음 실패 — 8일간 실행 신호 없음"
-          description: "상시 게이트·주간 재학습 실행 카운터(aaa_analyzer_training_run_total)가 8일(주간 케이던스 7일 + 여유 1일) 동안 한 번도 증가하지 않음 — 일요일 01:00 KST cron 미발화 또는 컨테이너 기동 실패 의심."
+          description: "시장별 학습 완료 시각(aaa_analyzer_training_run_last_completed_timestamp_seconds, 월간 market=all 제외)이 8일(주간 케이던스 7일 + 여유 1일) 넘게 갱신되지 않았거나 30일간 신호가 없음 — 일요일 01:00 KST cron 미발화 또는 컨테이너 기동 실패 의심."
           action: "docker logs aaa-analyzer → 일요일 01:00 KST 주간 재학습 잡 실행 로그·G-1 fail-fast 기동 오류 확인"
 
       # (b) 실행·게이트 실패 — outcome=failure 증가(failure를 내는 stage 전부 포함,

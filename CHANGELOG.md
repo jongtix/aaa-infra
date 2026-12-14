@@ -30,6 +30,11 @@
 
 ### Fixed
 
+- `AnalyzerTrainingWeeklySilent`가 analyzer 재시작 뒤 정상 주간 학습을 무음 실패로 오판하던 문제 (`config/vmalert/rules.yml`, aaa-infra#229)
+  - 배경 — 재시작하면 multiprocess 카운터가 지워지고 다음 주간 실행이 같은 값으로 되돌려 놓아(5 → 공백 → 5), 8일 증가량이 0으로 읽혔다
+  - 판정 신호를 카운터 증가량에서 시장별 마지막 완료 시각 게이지(`aaa_analyzer_training_run_last_completed_timestamp_seconds`)의 경과 시간(8일 초과) 또는 30일 부재로 바꿨다. 월간 실행(`market="all"`)은 제외한다
+  - 이 게이지를 내보내는 analyzer 버전이 필요하다. 게이지의 첫 값이 생기기 전(다음 주간 학습 완료 전)에는 부재 조건으로 알림이 발화한다
+
 - cadvisor 이미지를 `gcr.io/cadvisor/cadvisor:v0.55.1` → `ghcr.io/google/cadvisor:v0.61.1`로 전환 (`docker-compose.yml`)
   - 배경 — 상류가 v0.56.0부터 ghcr.io에만 게시해 gcr.io 경로는 v0.55.1에서 멈췄고, dependabot이 새 버전을 찾지 못한 채 주간 CVE 스캔에 CRITICAL 4·HIGH 91이 보고됐다(2026-12-08). v0.61.1은 같은 조건에서 CRITICAL 0·HIGH 17
   - 검증 — NAS에서 별도 이름의 프로브 컨테이너(동일 마운트·보안 옵션)로 aaa-* 13개 컨테이너 식별·healthcheck 정상 확인. 메모리 추이는 수 분 관찰뿐이라 미확인(v0.57.0·v0.60.0에서 cgroup v2 지표가 추가되어 지표 수 약 12% 증가)
