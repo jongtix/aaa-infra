@@ -63,6 +63,12 @@
 
 ### Added
 
+- analyzer 학습 결과 회수·재시도를 위한 인프라 (SPEC-ANALYZER-TRAIN-RECOVERY-001, PR #227·#228)
+  - 실행 기록 쓰기 볼륨 `${AAA_SSD_BASE}/data/analyzer` → 컨테이너 `/var/lib/aaa-analyzer`, `TRAIN_AUTOMATION_RUN_RECORD_DIR` 주입 (`docker-compose.yml`)
+  - `scripts/init-nas.sh`의 디렉터리 생성(1005:1005, 750)과 `--reset-acl` 대상에 추가, `docs/UGOS-ACL-RESET.md` 갱신
+  - 알림 `AnalyzerTrainingRecovered` 신설 — 회수·재시도를 거쳐 최종 성공한 실행을 알린다. 기존 학습 알림 규칙의 식은 바꾸지 않았다
+  - 2026-12-11 NAS에 compose를 수동 반영했고 볼륨이 쓰기 가능으로 마운트됨을 확인했다. NAS의 `getfacl`과 `--reset-acl` 뒤 기록 읽기·갱신은 확인하지 않았다
+
 - notifier MySQL 계정/grant 스캐폴딩 + TECHSPEC §4 출처 정정 (SPEC-NOTIFIER-SCHEMA-001, REQ-NOTIFIER-SCHEMA-021~025/031)
   - `config/mysql/initdb.d/04-init-notifier.sh` 신설 — fresh-init 시 `notifier`@`%` 계정을 `CREATE USER IF NOT EXISTS` + `GRANT SELECT ON aaa.*`로 생성(`01-init-collector.sh`/`02-init-analyzer.sh`/`03-init-backup.sh` 다음 lexical 순번)
   - `config/mysql/grants/notifier-grants.sql` 신설 — `analyzer-grants.sql` 패턴을 미러링, `GRANT INSERT ON aaa.notification_log`만 부여(UPDATE/DELETE/DDL 권한 없음 — INSERT-ONLY를 DB 권한 수준으로 강제). aaa-collector의 `notification_log` 마이그레이션(V49) 배포 확인 이후에만 적용 가능(MySQL 8.4는 존재하지 않는 테이블에 대한 테이블 단위 GRANT를 ERROR 1146으로 거부)
