@@ -266,7 +266,7 @@
 
 | 데이터 | 수집 방식 | 주기 / 비고 |
 |--------|-----------|-------------|
-| OHLCV (일봉) | REST | KRX 애프터마켓 종료(20:00) 후 평일 21:00 KST 1회 — 주3 참조 |
+| OHLCV (일봉) | REST | 다음 개장일 07:00 KST 1회(대상 = 오늘 이전 마지막 개장일) — 주3 참조 |
 | 실시간 체결 | WebSocket (`H0STCNT0`) | 틱 → Redis Streams 발행 (타이밍 평가용) |
 | 실시간 호가 | WebSocket (`H0STASP0`) | 틱 → Redis Streams 발행 (타이밍 평가용) |
 | 프로그램매매 | REST | 일별 배치. 투자자별 매매동향과 중복도 높아 WebSocket 제외 |
@@ -285,7 +285,7 @@
 >
 > **주2 (per-stock 일봉/수급 배치 대상은 asset_type IN (STOCK, ETF)로 한정 — SPEC-COLLECTOR-BATCH-003 실측)**: per-stock 일봉/수급 배치(`daily_ohlcv`·`investor_trend`·`short_sale_domestic`·`credit_balance`)의 수집 대상은 `asset_type IN (STOCK, ETF)`로 한정한다. `asset_type=INDEX` 종목은 watchlist sync가 `stocks`에 이미 등록(시장축 종목)하나, per-stock 배치가 이를 J API로 호출하면 빈 응답만 받아 rate-limit을 낭비하고 0건이 저장된다. 따라서 INDEX 종목은 per-stock 배치 대상에서 제외하고, 지수 OHLCV는 U 전용 경로(시장축 배치)로 수집한다.
 >
-> **주3 (KRX 애프터마켓 편입과 거래량 정의 — SPEC-COLLECTOR-AFTERMKT-001, [ADR-036](ADR/ADR-036-krx-after-market-daily-chain.md))**: 일봉 → 투자자 매매동향 → 공매도 체인은 평일 21:00 KST에 실행하고, 애프터마켓 영향이 없는 신용잔고는 19:00 KST에 따로 수집한다. `daily_ohlcv.volume`은 KRX 단독 거래량으로, 정규장과 KRX 애프터마켓(16:00~20:00)을 포함하고 NXT는 제외한다(`FID_COND_MRKT_DIV_CODE=J`). `UN`(통합)은 거래량뿐 아니라 가격도 `J`와 다르므로, 거래량 정의 변경은 시장 코드 교체만으로 끝나지 않는다.
+> **주3 (KRX 애프터마켓 편입과 거래량 정의 — SPEC-COLLECTOR-AFTERMKT-001·002, [ADR-036](ADR/ADR-036-krx-after-market-daily-chain.md)·[ADR-037](ADR/ADR-037-krx-daily-next-open-day-0700.md))**: 일봉 → 투자자 매매동향 → 공매도 체인은 KRX 개장일 07:00 KST에 실행하고 대상 거래일은 오늘 이전의 마지막 개장일이다. KIS `J` 일봉은 거래일 16:05부터 애프터마켓 마지막 체결가를 종가로 보여 주다가 다음 개장일 아침에 정규장 값으로 되돌아가므로, 그 뒤에 수집한다. 확정 거래일 상한 C(t)(07:00이 지난 가장 최근 개장일의 직전 개장일)보다 늦은 종목 행과 당일 종목 행은 일일·캐치업·백필 어느 경로로도 저장하지 않는다(17:05 업종지수 경로는 이 가드 밖에 두고, 확정 게이트에서 애프터마켓 영향 여부를 측정해 예외 유지를 정한다). 애프터마켓 영향이 없는 신용잔고는 19:00 KST에 따로 수집한다. `daily_ohlcv.volume`은 KRX 단독 거래량으로, 정규장과 KRX 애프터마켓(16:00~20:00)을 포함하고 NXT는 제외한다(`FID_COND_MRKT_DIV_CODE=J`). `UN`(통합)은 거래량뿐 아니라 가격도 `J`와 다르므로, 거래량 정의 변경은 시장 코드 교체만으로 끝나지 않는다.
 >
 > UN 전환 미추진 (SPEC-COLLECTOR-VOLUN-001 rejected 2026-12-09)
 >
@@ -437,7 +437,7 @@
 
 | 항목 | 정책 |
 |------|------|
-| 수집 방식 | 정규장 배치에 포함하여 수집. KRX 애프터마켓(16:00~20:00) 거래는 `J` 일봉에 포함되며, 일봉 체인은 종료 후 평일 21:00 KST에 실행 |
+| 수집 방식 | 정규장 배치에 포함하여 수집. KRX 애프터마켓(16:00~20:00) 거래는 `J` 일봉 거래량에 포함되며, 일봉 체인은 가격이 정규장 값으로 되돌아간 뒤인 다음 개장일 07:00 KST에 실행 |
 | ML 추론 | 시간외 전용 신호 생성 안 함 |
 | 피처 활용 | 시간외 거래량을 수급 피처로 활용. 애프터마켓 거래량은 별도 항목 없이 일봉 거래량에 합산 |
 
