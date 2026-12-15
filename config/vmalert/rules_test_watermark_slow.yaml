@@ -19,6 +19,12 @@
 #   마감 15:30에서 데이터 확정 시각 21:00으로 옮겨져 for를 줄였다(B-1·B-4·B-5 4h→30m,
 #   B-8·C-1·C-3·C-4 17h30m→12h). 경계 케이스도 새 for에 맞췄다(30m: 40m 발화·20m 미발화,
 #   12h: 12h10m 발화·11h50m 미발화). 시나리오 A(21:20 적재 → +0~+40m 무발화)·B-5 케이스를 더했다.
+# [2026-12-15 SPEC-COLLECTOR-AFTERMKT-002 M5] 국내 일봉 체인이 다음 개장일 07:00으로 옮겨져 B-1·B-4·B-5가
+#   공유 게이지 대신 국내 일봉 기대 시리즈 aaa_collector_expected_watermark_daily_seconds{market="domestic"}
+#   (값 = 확정 거래일 상한 C(t), 07:00에 전환)와 비교한다(REQ-AM2-011). 이 세 룰의 테스트는 새 시리즈로
+#   바꿨고, 공유 게이지가 21:00에 당일로 넘어가도 울리지 않는 케이스·기대 시리즈 부재 케이스·시장 2개
+#   조인 유일성 케이스를 더했다(TI-WM-FR-019~022). 공유 게이지를 쓰는 B-8·C-1·C-3·C-4 테스트는 그대로다.
+#   for 경계 실측(v1.158.0, 10m 격자): 조건이 참이 된 평가 시점 f에서 f+20m 무발화, f+30m 첫 발화.
 # [시간 모델 — 예외: B-3 usdkrw(FR-004b~d)] W2 그룹 중 CollectorWatermarkFreshnessStaleUsdKrw만
 #   `time() - last_load > 76h`로 time()을 쓴다. vmalert-tool v1.148.0부터 unittest 기본 시작 시각이
 #   2000-01-01로 바뀌어(업스트림 Update Note 1, #11219/#11437) 이 세 그룹에만
@@ -41,11 +47,12 @@ tests:
   #              12h(eval 12h10m=73)→`+0x75` / 28h(eval 28h10m=169)→`+0x175`
 
   # [2026-07-10 Family B 확정] 시리즈별 9룰로 분할 — alertname을 시리즈별로 rename.
-  # TI-WM-FR-001. [발화, PAGE, B-1] daily-ohlcv-krx: expected-watermark diff=10000(>0) 상시 → 30m 지속 후 발화
-  #   (2026-12-10 SPEC-COLLECTOR-AFTERMKT-001: 4h→30m, 경계 4h10m→40m).
+  # TI-WM-FR-001. [발화, PAGE, B-1] daily-ohlcv-krx: 국내 일봉 기대 시리즈 diff=10000(>0) 상시 → 30m 지속 후 발화
+  #   (2026-12-10 SPEC-COLLECTOR-AFTERMKT-001: 4h→30m, 경계 4h10m→40m;
+  #    2026-12-15 SPEC-COLLECTOR-AFTERMKT-002: 공유 게이지 → 국내 일봉 기대 시리즈).
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
         values: '90000+0x8'
@@ -62,13 +69,13 @@ tests:
               tier: PAGE
             exp_annotations:
               summary: "국내 일봉 갱신 지연"
-              description: "데이터 확정 시각(21:00) 후 30분이 지나도 최신 거래일까지 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형, PAGE)."
-              action: "domestic-daily 배치(평일 21:00) 로그 → daily_ohlcv 최근 거래일 조회"
+              description: "국내 일봉 체인 실행 시각(개장일 07:00) 후 30분이 지나도 확정 거래일(직전 개장일)까지 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형, PAGE)."
+              action: "domestic-daily 체인(개장일 07:00) 로그 → daily_ohlcv 최근 거래일 조회"
 
   # TI-WM-FR-002. [무발화, for 미충족] 동일 조건이나 eval_time=20m(< 30m) → 미발화.
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
         values: '90000+0x8'
@@ -81,7 +88,7 @@ tests:
   # TI-WM-FR-003. [무발화, diff==0] expected==watermark(휴장일 등 정상 동기) → 4h10m 경과해도 미발화(AC-3).
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x30'
       - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
         values: '100000+0x30'
@@ -92,10 +99,11 @@ tests:
         exp_alerts: []
 
   # TI-WM-FR-004. [발화, TICKET 30m, B-4] investor-trend diff>0 상시 → 30m 지속 후 발화
-  #   (2026-12-10 SPEC-COLLECTOR-AFTERMKT-001: 4h→30m, 경계 4h10m→40m).
+  #   (2026-12-10 SPEC-COLLECTOR-AFTERMKT-001: 4h→30m, 경계 4h10m→40m;
+  #    2026-12-15 SPEC-COLLECTOR-AFTERMKT-002: 공유 게이지 → 국내 일봉 기대 시리즈).
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="investor-trend",market="domestic"}'
         values: '90000+0x8'
@@ -112,8 +120,8 @@ tests:
               tier: TICKET
             exp_annotations:
               summary: "투자자별 매매동향 갱신 지연"
-              description: "데이터 확정 시각(21:00) 후 30분이 지나도 당일 수급 데이터가 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형)."
-              action: "domestic-supply-investor 배치(평일 21:00 일봉 체인 후속) 로그 → investor_trend 최근 일자 조회"
+              description: "국내 일봉 체인 실행 시각(개장일 07:00) 후 30분이 지나도 확정 거래일의 수급 데이터가 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형)."
+              action: "domestic-supply-investor 배치(개장일 07:00 일봉 체인 후속) 로그 → investor_trend 최근 일자 조회"
 
   # TI-WM-FR-004b~d. [2026-07-30, B-3 재설계] market-usdkrw는 SPEC-COLLECTOR-MARKETIND-004
   #   전용 cron(화~토 10:30 KST)으로 분리되어 공유 expected_watermark_seconds(KRX 15:30 마감 기준)와
@@ -320,12 +328,15 @@ tests:
   #     21:00 이전은 게이지가 직전 개장일을 가리켜 diff==0이므로(TI-WM-FR-003 유형) 따로 두지 않는다.
   #   시나리오 B(적재 없음): FR-001(B-1)·FR-004(B-4)·FR-016(B-5)이 +40m 발화, FR-002·017·018이 +20m 미발화.
   #   시리즈: `90000+0x1`(+0·+10m 미갱신) 뒤 `100000+0x7`(+20m부터 당일).
+  # [2026-12-15 SPEC-COLLECTOR-AFTERMKT-002 M5, AC-AM2-011 (1)(2)] 원점 +0이 국내 일봉 기대 시리즈의
+  #   07:00 전환(C(t) = 직전 개장일)으로 바뀌었다. 시나리오 A·B의 구조(+20m 적재 → +40m까지 무발화,
+  #   미적재 → +40m 발화·+20m 미발화)는 그대로이고 시각만 07:00 기준이다(07:20 적재, 07:30 발화 판정).
   # ===========================================================================
 
-  # TI-WM-FR-013. [무발화, 시나리오 A, B-1] daily-ohlcv-krx가 21:20(+20m)에 당일로 갱신 → +0~+40m 전 평가 무발화.
+  # TI-WM-FR-013. [무발화, 시나리오 A, B-1] daily-ohlcv-krx가 07:20(+20m)에 확정 거래일로 갱신 → +0~+40m 전 평가 무발화.
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
         values: '90000+0x1 100000+0x7'
@@ -351,10 +362,10 @@ tests:
         alertname: CollectorWatermarkFreshnessStaleDomesticDaily
         exp_alerts: []
 
-  # TI-WM-FR-014. [무발화, 시나리오 A, B-4] investor-trend가 21:20(+20m)에 당일로 갱신 → +0~+40m 전 평가 무발화.
+  # TI-WM-FR-014. [무발화, 시나리오 A, B-4] investor-trend가 07:20(+20m)에 확정 거래일로 갱신 → +0~+40m 전 평가 무발화.
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="investor-trend",market="domestic"}'
         values: '90000+0x1 100000+0x7'
@@ -380,10 +391,10 @@ tests:
         alertname: CollectorWatermarkFreshnessStaleInvestorTrend
         exp_alerts: []
 
-  # TI-WM-FR-015. [무발화, 시나리오 A, B-5] short-sale-domestic가 21:20(+20m)에 당일로 갱신 → +0~+40m 전 평가 무발화.
+  # TI-WM-FR-015. [무발화, 시나리오 A, B-5] short-sale-domestic가 07:20(+20m)에 확정 거래일로 갱신 → +0~+40m 전 평가 무발화.
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="short-sale-domestic",market="domestic"}'
         values: '90000+0x1 100000+0x7'
@@ -412,7 +423,7 @@ tests:
   # TI-WM-FR-016. [발화, TICKET 30m, B-5 시나리오 B] short-sale-domestic diff>0 상시(적재 없음) → 30m 지속 후 발화(+40m).
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="short-sale-domestic",market="domestic"}'
         values: '90000+0x8'
@@ -429,13 +440,13 @@ tests:
               tier: TICKET
             exp_annotations:
               summary: "국내 공매도 갱신 지연"
-              description: "데이터 확정 시각(21:00) 후 30분이 지나도 당일 공매도 데이터가 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형)."
-              action: "domestic-supply-short-sale 배치(평일 21:00 일봉 체인 후속) 로그 → short_sale_domestic 최근 일자 조회"
+              description: "국내 일봉 체인 실행 시각(개장일 07:00) 후 30분이 지나도 확정 거래일의 공매도 데이터가 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형)."
+              action: "domestic-supply-short-sale 배치(개장일 07:00 일봉 체인 후속) 로그 → short_sale_domestic 최근 일자 조회"
 
   # TI-WM-FR-017. [무발화, for 미충족, B-5 시나리오 B] 동일 조건이나 eval_time=20m(< 30m) → 미발화.
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="short-sale-domestic",market="domestic"}'
         values: '90000+0x8'
@@ -448,7 +459,7 @@ tests:
   # TI-WM-FR-018. [무발화, for 미충족, B-4 시나리오 B] investor-trend 동일 조건 eval_time=20m(< 30m) → 미발화.
   - interval: 10m
     input_series:
-      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
         values: '100000+0x8'
       - series: 'aaa_collector_data_watermark_seconds{series="investor-trend",market="domestic"}'
         values: '90000+0x8'
@@ -457,6 +468,184 @@ tests:
         groupname: collector-watermark-freshness-immediate
         alertname: CollectorWatermarkFreshnessStaleInvestorTrend
         exp_alerts: []
+
+  # ===========================================================================
+  # [2026-12-15 SPEC-COLLECTOR-AFTERMKT-002 M5] 국내 일봉 기대 시리즈 재배선 고유 케이스(REQ-AM2-011).
+  #   아래 케이스는 공유 게이지를 쓰던 구 룰에서는 실패한다 — 재배선이 실제로 일어났는지를 가른다.
+  # ===========================================================================
+
+  # TI-WM-FR-019. [무발화, 21:00 공유 게이지 전환 ~ 다음 07:00 적재까지, B-1·B-4·B-5]
+  #   원점 +0 = 개장일 X 21:00. 공유 게이지는 21:00에 X로 넘어가지만(B-8·C-1·C-3·C-4 기준, REQ-AM2-010)
+  #   국내 일봉 기대 시리즈는 C = X−1에 머물고 워터마크도 X−1이라 diff==0. 다음 개장일 07:00(+10h)에 기대
+  #   시리즈가 X로 전환되고 07:20(+10h20m)에 적재되면 for 30m에 닿지 않는다. 구 룰은 21:30(+40m)에 PAGE를 냈다.
+  - interval: 10m
+    input_series:
+      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+        values: '100000+0x67'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
+        values: '90000+0x59 100000+0x7'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
+        values: '90000+0x61 100000+0x5'
+      - series: 'aaa_collector_data_watermark_seconds{series="investor-trend",market="domestic"}'
+        values: '90000+0x61 100000+0x5'
+      - series: 'aaa_collector_data_watermark_seconds{series="short-sale-domestic",market="domestic"}'
+        values: '90000+0x61 100000+0x5'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 9h50m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 10h40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleInvestorTrend
+        exp_alerts: []
+      - eval_time: 10h40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleInvestorTrend
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleShortSaleDomestic
+        exp_alerts: []
+      - eval_time: 10h40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleShortSaleDomestic
+        exp_alerts: []
+
+  # TI-WM-FR-020. [발화 경계, B-1, AC-AM2-011 (2)·AC-AM2-009b] 실행일 R 07:00 체인 실패 뒤 R 17:05 업종지수만
+  #   적재돼도 워터마크는 R−1에 머문다(지수 행 제외 — collector 측 AC-AM2-009b). 원점 +0 = R+1 06:50,
+  #   기대 시리즈가 +10m(07:00)에 R로 전환, R+1 체인도 미적재. 공유 게이지는 R 21:00부터 R.
+  #   전환 +20m(07:20, eval 30m) 무발화, 전환 +30m(07:30, eval 40m) 첫 발화. 구 룰은 공유 게이지가 이미 앞서
+  #   있어 eval 30m에 먼저 발화했다.
+  - interval: 10m
+    input_series:
+      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+        values: '100000+0x9'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
+        values: '90000 100000+0x8'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
+        values: '90000+0x9'
+    alert_rule_test:
+      - eval_time: 0m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: collector
+              series: daily-ohlcv-krx
+              market: domestic
+              tier: PAGE
+            exp_annotations:
+              summary: "국내 일봉 갱신 지연"
+              description: "국내 일봉 체인 실행 시각(개장일 07:00) 후 30분이 지나도 확정 거래일(직전 개장일)까지 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형, PAGE)."
+              action: "domestic-daily 체인(개장일 07:00) 로그 → daily_ohlcv 최근 거래일 조회"
+
+  # TI-WM-FR-021. [무발화, 기대 시리즈 부재, B-1·B-4·B-5] C(t) 계산 불가(캘린더 미로드·날짜 누락)면 국내 일봉
+  #   기대 시리즈가 없어 세 룰의 식은 빈 결과다(REQ-AM2-009). 공유 게이지가 워터마크보다 앞서 있어도 울리지
+  #   않는다 — 이 상태는 건너뜀 카운터 룰 CollectorDomesticConfirmedDateSkipped가 알린다(REQ-AM2-011).
+  - interval: 10m
+    input_series:
+      - series: 'aaa_collector_expected_watermark_seconds{market="domestic"}'
+        values: '100000+0x13'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
+        values: '90000+0x13'
+      - series: 'aaa_collector_data_watermark_seconds{series="investor-trend",market="domestic"}'
+        values: '90000+0x13'
+      - series: 'aaa_collector_data_watermark_seconds{series="short-sale-domestic",market="domestic"}'
+        values: '90000+0x13'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 2h
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleInvestorTrend
+        exp_alerts: []
+      - eval_time: 2h
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleShortSaleDomestic
+        exp_alerts: []
+
+  # TI-WM-FR-022a. [조인 유일성, AC-AM2-011 (3)] 같은 메트릭에 market="domestic"·"overseas" 두 시리즈가 함께
+  #   있어도 on(market) 조인이 시장별로 갈린다. 국내만 뒤처짐 → B-1 발화(국내 라벨), B-2 무발화.
+  - interval: 10m
+    input_series:
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
+        values: '100000+0x30'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="overseas"}'
+        values: '100000+0x30'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
+        values: '90000+0x30'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-us",market="overseas"}'
+        values: '100000+0x30'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: collector
+              series: daily-ohlcv-krx
+              market: domestic
+              tier: PAGE
+            exp_annotations:
+              summary: "국내 일봉 갱신 지연"
+              description: "국내 일봉 체인 실행 시각(개장일 07:00) 후 30분이 지나도 확정 거래일(직전 개장일)까지 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형, PAGE)."
+              action: "domestic-daily 체인(개장일 07:00) 로그 → daily_ohlcv 최근 거래일 조회"
+      - eval_time: 4h10m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleOverseasDaily
+        exp_alerts: []
+
+  # TI-WM-FR-022b. [조인 유일성, AC-AM2-011 (3)] 미국만 뒤처짐 → B-2 발화(해외 라벨), B-1 무발화.
+  - interval: 10m
+    input_series:
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="domestic"}'
+        values: '100000+0x30'
+      - series: 'aaa_collector_expected_watermark_daily_seconds{market="overseas"}'
+        values: '100000+0x30'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-krx",market="domestic"}'
+        values: '100000+0x30'
+      - series: 'aaa_collector_data_watermark_seconds{series="daily-ohlcv-us",market="overseas"}'
+        values: '90000+0x30'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleDomesticDaily
+        exp_alerts: []
+      - eval_time: 4h10m
+        groupname: collector-watermark-freshness-immediate
+        alertname: CollectorWatermarkFreshnessStaleOverseasDaily
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: collector
+              series: daily-ohlcv-us
+              market: overseas
+              tier: PAGE
+            exp_annotations:
+              summary: "미국 일봉 갱신 지연"
+              description: "미국 장 마감 후 4시간이 지나도 최신 거래일까지 적재되지 않음 — 기대 대비 2h 46m 40s 뒤처짐(REQ-WM-017 즉시형, PAGE)."
+              action: "overseas-daily 배치(평일 16:30 ET) 로그 → daily_ohlcv 최근 거래일 조회"
 
   # ===========================================================================
   # 룰 W3: collector-watermark-freshness-lag — REQ-WM-017 lag 허용형
