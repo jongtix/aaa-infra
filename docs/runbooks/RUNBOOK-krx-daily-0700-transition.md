@@ -330,18 +330,24 @@ END { printf "UPDATE 문: %d, 가격 외 SET 또는 다른 테이블: %d\n", n, 
 
 통과 조건: DELETE 0, UPDATE 문 수 = 조건 충족 수(`static-check`), 가격 외 SET 0(`price-only-check`). 하나라도 어긋나면 멈춥니다.
 
-### 6.2 root 접속 준비 (NAS, 사람이 직접 입력)
+### 6.2 root 접속 방식
 
-정정은 앱 계정이 아니라 root로 합니다(앱에는 UPDATE 권한이 없습니다, ADR-025/026). 비밀번호는 600 권한 cnf로만 넘기며 명령 인자나 화면에 남기지 않습니다. 에이전트는 이 값을 입력하지 않고, `.env`·`secrets/` 파일을 열거나 `source`하지 않습니다. 방식은 [RUNBOOK-krx-aftermkt-final-diff.md](RUNBOOK-krx-aftermkt-final-diff.md) 4절의 (나)와 같습니다.
+정정은 앱 계정이 아니라 root로 합니다(앱에는 UPDATE 권한이 없습니다, ADR-025/026). 이 절차는 사람이 한 번 손으로 하는 root 작업이므로, 자동화 경로와 달리 **컨테이너 안에서 변수를 풀어 쓰는 방식**을 씁니다(수동 root 1회성 작업의 확정 관례, SPEC-INFRA-DB-BACKUP-001 v0.3.0 이후). 자동화·스크립트 경로(백업, Flyway, 진단 스크립트)만 `--defaults-extra-file`(600 권한 cnf)을 씁니다. root용 cnf 파일을 새로 만들지 않습니다. 비밀번호가 담긴 파일이 하나 더 생기는 만큼 유출 표면이 늘기 때문입니다.
 
 ```bash
-bash
-umask 077
-read -rsp 'MySQL root password: ' pw; echo
-printf '[client]\npassword="%s"\n' "$pw" \
-  | docker exec -i aaa-mysql sh -c 'umask 077; cat > /tmp/aftermkt2-root.cnf'
-unset pw
+docker exec -i aaa-mysql bash -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B aaa'
 ```
+
+- `$MYSQL_ROOT_PASSWORD`는 호스트가 아니라 **컨테이너 안**의 셸이 풉니다. 호스트에서 풀면 값이 비어 `Access denied ... (using password: NO)`가 됩니다.
+- `-p"$MYSQL_ROOT_PASSWORD"`는 쓰지 않습니다. 값이 `ps`·`docker top`에 드러납니다. `MYSQL_PWD`는 mysql이 내부에서 읽으므로 인자에 나타나지 않고, `docker exec -e MYSQL_PWD=...`처럼 호스트에서 주입하는 방식도 `docker inspect`에 드러나므로 쓰지 않습니다.
+- 사람이 비밀번호를 입력할 필요가 없고, 에이전트도 값을 읽거나 출력하지 않습니다. `.env`·`secrets/` 파일을 열거나 `source`하지 않으며, 변수가 설정돼 있는지만 `[ -n "$MYSQL_ROOT_PASSWORD" ]`로 확인합니다.
+- 실행 전에 한 번 확인합니다.
+
+```bash
+docker exec aaa-mysql bash -c '[ -n "$MYSQL_ROOT_PASSWORD" ] && echo set || echo unset'
+```
+
+`unset`이면 멈추고 사용자에게 알립니다.
 
 ### 6.3 드라이런 (ROLLBACK)
 
@@ -351,8 +357,9 @@ UPDATE마다 `ROW_COUNT()`를 찍고 끝에서 되돌립니다. 모든 값이 1�
 D="$HOME/aftermkt2/draft/price-여기에_시각"
 awk '/^UPDATE /{ print; print "SELECT ROW_COUNT();"; next } { print }' "$D/price-update-draft.sql" > "$D/rowcount.sql"
 { echo "START TRANSACTION;"; cat "$D/rowcount.sql"; echo "ROLLBACK;"; } \
-  | docker exec -i aaa-mysql mysql --defaults-extra-file=/tmp/aftermkt2-root.cnf -u root -N -B aaa > "$D/dryrun.out"
+  | docker exec -i aaa-mysql bash -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B aaa' > "$D/dryrun.out" 2> "$D/dryrun.err"
 echo "exit=$?"
+echo "stderr 줄수: $(wc -l < "$D/dryrun.err")"
 echo "초안 문: $(grep -c '^UPDATE ' "$D/price-update-draft.sql")"
 awk '{ n++; if ($1 != 1) bad++ } END { printf "ROW_COUNT 행: %d, 1이 아닌 행: %d\n", n, bad + 0 }' "$D/dryrun.out"
 ```
@@ -366,8 +373,9 @@ awk '{ n++; if ($1 != 1) bad++ } END { printf "ROW_COUNT 행: %d, 1이 아닌 �
 ```bash
 TZ=Asia/Seoul date '+%F %T %Z' | tee "$D/commit-started-at.txt"
 { echo "START TRANSACTION;"; cat "$D/rowcount.sql"; echo "COMMIT;"; } \
-  | docker exec -i aaa-mysql mysql --defaults-extra-file=/tmp/aftermkt2-root.cnf -u root -N -B aaa > "$D/commit.out"
+  | docker exec -i aaa-mysql bash -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B aaa' > "$D/commit.out" 2> "$D/commit.err"
 echo "exit=$?"
+echo "stderr 줄수: $(wc -l < "$D/commit.err")"
 awk '{ n++; if ($1 != 1) bad++ } END { printf "ROW_COUNT 행: %d, 1이 아닌 행: %d\n", n, bad + 0 }' "$D/commit.out"
 ```
 
@@ -389,9 +397,7 @@ WHERE updated_at >= '여기에_COMMIT_시작_시각' AND created_at < '여기에
 
 ### 6.6 정리
 
-```bash
-docker exec aaa-mysql rm -f /tmp/aftermkt2-root.cnf
-```
+6.2 방식은 비밀번호 파일을 만들지 않으므로 지울 것이 없습니다. NAS의 작업 디렉터리(`$HOME/aftermkt2/`)는 7절의 증거 보관을 마친 뒤 사용자 판단으로 지웁니다.
 
 ## 7. 증거 보관
 
