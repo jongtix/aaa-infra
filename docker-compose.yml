@@ -335,7 +335,7 @@ services:
     # [HARD] VM과 동일 버전 태그 유지 — 같은 릴리스에서 함께 배포됨.
     # [#139 원인 정정] 위 victoriametrics 주석 참조 — unittest 기본 시작 시각 변경(v1.148.0)을
     # start_timestamp(v1.158.0)로 해소. run-unittests.sh가 이 태그로 vmalert-tool 버전을 정한다.
-    image: victoriametrics/vmalert:v1.158.0
+    image: victoriametrics/vmalert:v1.159.0
     container_name: aaa-vmalert
     restart: unless-stopped
     deploy:
