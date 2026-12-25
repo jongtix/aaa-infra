@@ -286,7 +286,7 @@ services:
     # [다운그레이드 금지] v1.158.0은 일별 인덱스(per-day index)만 기록한다(v1.158.0 Update Note 3,
     # 업스트림 #11196). 같은 데이터 디렉터리로 이전 버전에 되돌리면 상향 이후 적재분을 조회할 수 없고,
     # 이후에도 `-disablePerDayIndex`를 추가하면 안 된다.
-    image: victoriametrics/victoria-metrics:v1.158.0
+    image: victoriametrics/victoria-metrics:v1.159.0
     container_name: aaa-victoriametrics
     restart: unless-stopped
     # [D2 개정, #119] VM 512M: 단노드 통상 RSS 100~200M+에 TSDB merge/쿼리 스파이크·OOM 크래시루프 마진을
