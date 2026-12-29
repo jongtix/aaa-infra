@@ -13,5 +13,11 @@
 # 운영자 Telegram 알림의 "예외 만료 확인" 섹션에 나타난다. 만료를 넘긴 항목을
 # 계속 억제하려면 사람이 새 승인일·새 만료일로 다시 기록해야 한다(자동 갱신 없음).
 #
-# (SPEC-INFRA-CVE-SCAN-003 — 아직 승인된 예외 항목 없음. 항목은 개별 CVE 검토·승인
-# 시점에 사용자 승인 하에 별도 커밋으로 추가된다.)
+# (SPEC-INFRA-CVE-SCAN-003 — 항목은 개별 CVE 검토·승인 시점에 사용자 승인 하에
+# 별도 커밋으로 추가된다.)
+
+# CVE-2025-68121: mysql:8.4 공식 이미지의 gosu(Go 1.24.6 빌드)에 포함된 Go stdlib crypto/tls 세션 재개 결함. gosu는 TLS를 쓰지 않는 UID 전환 도구라 이 컨테이너에서 도달 경로가 없고(govulncheck 미실행, 코드 경로 추론), 공식 이미지 GOSU_VERSION 1.19/1.20 모두 Go 1.24.6이라 상류 수정 빌드가 아직 없다. 수정 버전은 Go 1.24.13/1.25.7. KEV 미등재. (approved: 2026-12-29)
+CVE-2025-68121 exp:2027-01-28
+
+# CVE-2026-144304: mysql:8.4 공식 이미지의 mysql-shell 번들 Python(usr/lib/mysqlsh/lib/python3.13/site-packages/certifi-2026.2.25)의 certifi emSign 루트 불신 결함. mysqld 서버 프로세스는 이 certifi를 쓰지 않고 mysqlsh 도구에만 번들돼 있으며, 공식 이미지 MYSQL_SHELL_VERSION 8.4.10-1.el9가 최근 4회 범프 동안 그대로라 상류 수정 빌드가 아직 없다. 수정 버전은 certifi 2026.10.19 이상(GHSA-6q48-6c7w-9gw2). KEV 미등재. (approved: 2026-12-29)
+CVE-2026-144304 exp:2027-01-28
