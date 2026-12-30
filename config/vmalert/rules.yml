@@ -1010,6 +1010,24 @@ groups:
           description: "최근 1시간 내 KRX 캘린더에 개장/휴장 값이 없는 날짜가 있어 확정 거래일 상한 C(t)를 계산하지 못해 국내 일봉·투자자·공매도 쓰기를 건너뜀(경로 {{ $labels.path }}) — 그동안 국내 일봉 기대 시리즈가 없어 국내 일봉·수급 갱신 지연 알림은 울리지 않음(REQ-AM2-006·011)."
           action: "collector 로그(C(t) 계산 불가 건너뜀 WARN — 경로·평가 날짜) → market_calendar에서 KRX 최근 30일·향후 20일 누락 날짜 조회 → 캘린더 복구 후 다음 실행에서 적재 확인. 체인 경로는 완료 스탬프를 찍지 않으므로 마진 경과 뒤 CollectorBatchStaleExpectedRun도 뜬다"
 
+      # [SPEC-COLLECTOR-AFTERMKT-002 REQ-AM2-013, P-2] 국내 일봉 재조회 불일치 — 일일 체인 경로만 알린다.
+      #   일일 경로는 14일 재조회에서 이미 저장된 행만 비교하므로 정상 체계(저장값이 모두 복귀 후 값)에서는 0이고,
+      #   증가는 확정 전 값이 굳었다는 뜻이다. 백필 경로는 과거 구간 재조회라 소음이 있을 수 있어 뺀다.
+      #   [운영 반영 조건] 전환 정정(REQ-AM2-016·017) 검증 뒤에 반영한다 — 정정 전에는 전환기 행(2026-12-11~X−1)이
+      #   매일 불일치로 잡혀 이 알림이 계속 울린다. 이벤트형 → `notify: fire_only`.
+      - alert: CollectorDailyOhlcvMismatchDetected
+        expr: increase(aaa_collector_daily_ohlcv_mismatch_total{path="chain"}[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: collector
+          tier: TICKET
+          notify: fire_only
+        annotations:
+          summary: "국내 일봉 재조회 불일치 — 저장값이 정규장 값과 다름"
+          description: "최근 1시간 내 일일 체인의 14일 재조회에서 이미 저장된 국내 일봉의 OHLC가 KIS 재조회 값과 다른 행 발견 — 정상이라면 모든 저장값이 복귀 후 값이라 0이어야 하며, 증가는 확정 전 값이 저장돼 굳었다는 뜻(앱에 UPDATE 권한이 없어 자동 정정되지 않음)(REQ-AM2-013)."
+          action: "collector 로그(MismatchDetector 불일치 WARN — 종목·거래일·저장값·재조회값) → RUNBOOK-krx-daily-0700-transition.md의 진단 절차로 기준값 확인 → 정정은 수동 root SQL(실행마다 사용자 승인)"
+
   # ---------------------------------------------------------------------------
   # 그룹 10: 안전 모드 진입/해제 — SPEC-OBSV-SYSALERT-001 / SPEC-COLLECTOR-SAFEMODEGAUGE-001
   # [2026-07-20 상태형 게이지 전환, aaa-infra#85 해소] 이벤트형(카운터 증분) 관측을 상태형 게이지
