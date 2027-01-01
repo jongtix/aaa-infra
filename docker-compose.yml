@@ -573,7 +573,7 @@ services:
     #   그 사이 v0.55.1에 CRITICAL 4·HIGH 91이 쌓였다(v0.61.1은 CRITICAL 0·HIGH 17, Trivy 0.70.0 동일 옵션).
     #   NAS 프로브(동일 마운트·보안 옵션, 별도 이름)로 v0.61.1이 aaa-* 13개 컨테이너를 v0.55.1과 동일하게
     #   식별함을 확인한 뒤 전환했다. v0.56.0부터 Docker 25.0 미만은 미지원(NAS는 29.6.2).
-    image: ghcr.io/google/cadvisor:v0.61.1
+    image: ghcr.io/google/cadvisor:v0.62.0
     container_name: aaa-cadvisor
     restart: unless-stopped
     deploy:
